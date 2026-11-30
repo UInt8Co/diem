@@ -64,7 +64,7 @@ public struct SealedIdentitySeed: Hashable, Sendable {
     self.box = box
   }
 
-  fileprivate static func context(identityKey: IdentityPublicKey, recipient: EncryptionPublicKey)
+  static func context(identityKey: IdentityPublicKey, recipient: EncryptionPublicKey)
     -> [UInt8]
   {
     CBOR.record([

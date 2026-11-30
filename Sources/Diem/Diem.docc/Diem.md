@@ -30,7 +30,10 @@ encodings are not accepted, so identities and stored profiles require fresh stat
 
 This is wire version 5: `Diem/profile` and `Diem/profile-content` are version 5 and
 `Diem/proof` version 4. `Tests/Vectors/diem-v5.json` holds cross-language vectors, which
-`Scripts/verify-vectors.ts` checks independently with WebCrypto.
+`Scripts/verify-vectors.ts` checks independently with WebCrypto. `CDDL/diem.cddl` describes
+every record in RFC 8610 CDDL, with the extension rules applications use to type their
+own fields. CI checks it against the code: `CDDLSampleTests` writes encodings from Diem's
+encoders, and altered ones its decoders reject, for `Scripts/check-cddl.rb`.
 
 ### Profiles, identities and proofs
 

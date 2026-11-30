@@ -1,0 +1,362 @@
+; Diem wire records, wire version 5 (RFC 8610 CDDL).
+;
+; Normative source: the decoders and encoders in Sources/Diem. This file describes their
+; contract; where it and the code disagree, the code is right and this file is a bug.
+;
+; Encoding rules that CDDL cannot express:
+;
+; - Every encoding is deterministic CBOR: shortest-form integer and length heads,
+;   definite lengths only, and map keys ordered by their encoded bytes (shorter first,
+;   then bytewise). Decoders reject any other form. See Sources/Diem/CBOR.swift.
+; - Only unsigned and negative integers, byte strings, UTF-8 text strings, arrays,
+;   maps, false, true and null occur. Tags, floats, undefined and other simple values
+;   are invalid.
+; - One encoding is at most 262,144 bytes, 8,192 values and 16 levels of nesting.
+; - Every record is a map. Arrays hold lists only, never tuples.
+; - Map keys are either Diem's unsigned integers or application IDs (text); any other
+;   key, including a text key that is not a valid application ID, is invalid.
+; - Most records start with a text tag at key 0 and a version at key 1.
+;
+; Extensibility: decoders check the required keys below and accept the rest. Integer
+; keys above a record's last defined key are reserved for later Diem versions, and
+; text keys hold applications' fields. A decoder keeps both and re-encodes them
+; unchanged, so a record round-trips to the bytes it was decoded from. Applications
+; write their fields in profile content, proofs and device-link grants; every other
+; record only accepts and keeps them.
+;
+; Application CDDL (for example BlahDiem's) is concatenated after this file and refines
+; the generic rules: `profile-of<content>`, `profile-content-header<domains>`,
+; `proof-header` and `device-link-grant-header<profile>` let it name the exact type of its own
+; field.
+
+; The root: any top-level Diem encoding.
+diem-record =
+  public-key /
+  encryption-public-key /
+  signed-message /
+  profile /
+  profile-fields /
+  proof /
+  identity-seed-info /
+  sealed-identity-seed /
+  sealed-identity-seed-context /
+  device-link-request /
+  device-link-code /
+  device-link-context /
+  device-link-grant /
+  device-link-response
+
+; ---------------------------------------------------------------------------------------
+; Shared values
+; ---------------------------------------------------------------------------------------
+
+; Integer keys a later Diem version may add after `last`. Kept when re-encoding.
+diem-extensions<last> = ( * (uint .gt last) => any )
+
+; Fields of applications, each under its application ID. Kept when re-encoding.
+application-fields = ( * application-id => any )
+
+; The reverse-DNS name of an application, such as "com.example.notes": at least two
+; labels of 1–63 bytes of lowercase ASCII letters, digits and "-", neither starting nor
+; ending with "-"; the first label starts with a letter. At most 253 bytes in all.
+; Sources/Diem/ApplicationID.swift.
+application-id = application-id-syntax .and application-id-length
+application-id-syntax = tstr .regexp "[a-z]([a-z0-9\\-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?)+"
+application-id-length = tstr .size (3..253)
+
+; A lowercase DNS name: at least two labels of 1–63 bytes of lowercase ASCII letters,
+; digits and "-", neither starting nor ending with "-". At most 253 bytes.
+; Callers fold user input to ASCII lowercase before encoding.
+; Sources/Diem/DomainName.swift.
+domain-name = domain-name-syntax .and domain-name-length
+domain-name-syntax = tstr .regexp "[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9\\-]{0,61}[a-z0-9])?)+"
+domain-name-length = tstr .size (3..253)
+
+; A SHA-256 digest. A key's ID, and so an identity's or a device's ID, is the digest of
+; the key's encoding; a profile revision's digest is that of its signed content message.
+digest = bstr .size 32
+
+; Unix seconds. Every timestamp fits a signed 64-bit integer.
+unix-time = 0..9223372036854775807
+
+; A positive count that fits a signed 64-bit integer: generations and revisions.
+positive-int64 = 1..9223372036854775807
+
+; ---------------------------------------------------------------------------------------
+; Keys — Sources/Diem/Keys.swift
+; ---------------------------------------------------------------------------------------
+
+; Every key serves one purpose, which its encoding names, so its ID differs per purpose.
+key-purpose-identity = 1     ; certifies an identity's devices; signs nothing else
+key-purpose-device = 2       ; signs profile content and proofs
+key-purpose-encryption = 3   ; HPKE recipient
+signing-key-purpose = key-purpose-identity / key-purpose-device
+
+; A public signing key for one purpose. Records accept a key only in the role its
+; purpose allows. The ID is the SHA-256 digest of this encoding.
+public-key = public-key-of<signing-key-purpose>
+identity-public-key = public-key-of<key-purpose-identity>
+device-public-key = public-key-of<key-purpose-device>
+
+public-key-of<purpose> = {
+  0: "Diem/key",
+  1: 3,
+  2: purpose,
+  signing-key-material,
+  diem-extensions<4>,
+  application-fields,
+}
+
+; The algorithm (key 3) and its raw public key (key 4).
+signing-key-material = (
+  ; Ed25519; 64-byte signatures. Not post-quantum.
+  3: 1, 4: bstr .size 32 //
+  ; ECDSA P-256 over SHA-256: a SEC1 uncompressed point whose first byte is 0x04;
+  ; 64-byte r‖s signatures. Not post-quantum.
+  3: 2, 4: bstr .size 65 //
+  ; ML-DSA-65 with an empty context; the post-quantum default.
+  3: 5, 4: bstr .size 1952
+)
+
+; The signature algorithms by code, as in `verifies` lists.
+signing-algorithm = 1 / 2 / 5   ; Ed25519, P-256, ML-DSA-65
+
+; A public key that others encrypt to with RFC 9180 base-mode HPKE.
+encryption-public-key = encryption-public-key-of<encryption-key-material>
+
+encryption-public-key-of<material> = {
+  0: "Diem/key",
+  1: 3,
+  2: key-purpose-encryption,
+  material,
+  diem-extensions<4>,
+  application-fields,
+}
+
+encryption-key-material = (
+  p256-encryption-key-material //
+  ; X25519, HKDF-SHA256, ChaCha20-Poly1305. Not post-quantum.
+  3: 3, 4: bstr .size 32 //
+  ; X-Wing (ML-KEM-768 with X25519), HKDF-SHA256, AES-256-GCM; the post-quantum default.
+  3: 6, 4: bstr .size 1216
+)
+
+; P-256, HKDF-SHA256, AES-256-GCM, with a SEC1 uncompressed point (first byte 0x04).
+; Not post-quantum.
+p256-encryption-key-material = ( 3: 4, 4: bstr .size 65 )
+p256-encryption-public-key = encryption-public-key-of<p256-encryption-key-material>
+
+; ---------------------------------------------------------------------------------------
+; Signed messages — Sources/Diem/SignedMessage.swift
+; ---------------------------------------------------------------------------------------
+
+; A message and a signature over its exact bytes. The record carries no key; the record
+; holding it names the signer.
+signed-message = signed-message-of<any>
+
+signed-message-of<message> = {
+  0: bstr .cbor message,
+  ; 64 bytes for Ed25519 and P-256, 3,309 for ML-DSA-65; checked on verification.
+  1: bstr,
+  diem-extensions<1>,
+  application-fields,
+}
+
+; ---------------------------------------------------------------------------------------
+; Device certificates — Sources/Diem/DeviceCertificate.swift
+; ---------------------------------------------------------------------------------------
+
+; The identity key's signed statement that a device key acts for it.
+device-certificate = signed-message-of<device-certificate-message>
+
+device-certificate-message = {
+  0: "Diem/device",
+  1: 3,
+  2: digest,                       ; identity ID
+  ; Certificates of one generation form the device set; removing a device starts the
+  ; next generation.
+  3: positive-int64,
+  ; The device key, whose material is never the identity key's.
+  4: bstr .cbor device-public-key,
+  5: unix-time,                    ; notBefore
+  6: unix-time,                    ; expiresAt: after notBefore, exclusive
+  diem-extensions<6>,
+  application-fields,
+}
+
+; ---------------------------------------------------------------------------------------
+; Profiles — Sources/Diem/Profile.swift
+; ---------------------------------------------------------------------------------------
+
+; An identity's public statement: its key, its certified devices, and content signed by
+; one of them. Profile hosts serve these bytes; apex publication uses
+; https://<domain>/.well-known/diem/profile.cbor.
+profile = profile-of<profile-content>
+
+profile-of<content> = {
+  0: "Diem/profile",
+  1: 5,
+  2: bstr .cbor identity-public-key,
+  ; 1 to 128 distinct devices, all certified by key 2 in the content's generation.
+  3: [1*128 bstr .cbor device-certificate],
+  4: bstr .cbor signed-message-of<content>,
+  diem-extensions<4>,
+  application-fields,
+}
+
+; The content a listed device signs. Its validity lies within the signer's certificate.
+profile-content = {
+  profile-content-header<[0*16 domain-name]>,
+  diem-extensions<9>,
+  ; At most 16 application fields.
+  0*16 application-id => any,
+}
+
+; The Diem keys of the signed content. `domains` is the type of key 9, which a profile
+; type narrows to the number of domains it lists.
+profile-content-header<domains> = (
+  0: "Diem/profile-content",
+  1: 5,
+  2: digest,                       ; identity ID: the digest of key 2 of the profile
+  3: positive-int64,               ; device generation of every listed certificate
+  4: digest,                       ; signer: the ID of a listed device
+  5: positive-int64,               ; revision, starting at 1
+  ; The previous revision's digest; empty for revision 1.
+  6: digest / bstr .size 0,
+  7: unix-time,                    ; notBefore
+  8: unix-time,                    ; expiresAt: after notBefore, exclusive
+  ; Distinct domains that serve this profile, in the publisher's order.
+  9: domains,
+)
+
+; Caller-authored profile fields, as `ProfileFields.encoding`: the domains and the
+; application fields, without the content header. Callers cannot author Diem fields, so
+; no other integer key is allowed.
+profile-fields = {
+  9: [0*16 domain-name],
+  0*16 application-id => any,
+}
+
+; ---------------------------------------------------------------------------------------
+; Proofs — Sources/Diem/Proof.swift
+; ---------------------------------------------------------------------------------------
+
+; A device's signed statement of exactly one application's value on behalf of an
+; identity, verified against the identity's profile.
+proof = signed-message-of<proof-message>
+
+proof-message = {
+  proof-header,
+  diem-extensions<3>,
+  ; Exactly one application field: the signed value.
+  application-id => any,
+}
+
+proof-header = (
+  0: "Diem/proof",
+  1: 4,
+  2: digest,                       ; identity ID
+  3: digest,                       ; ID of the signing device, listed in the profile
+)
+
+; ---------------------------------------------------------------------------------------
+; Identity seeds — Sources/Diem/IdentitySeed.swift, SealedIdentitySeed.swift
+; ---------------------------------------------------------------------------------------
+
+; The HKDF-SHA256 info, with an empty salt, that derives an identity signing seed from a
+; seed's 32 entropy bytes. Never transmitted; there are no other keys.
+identity-seed-info = {
+  0: "Diem/identity-seed",
+  1: 1,
+  2: key-purpose-identity,
+  3: 1 / 5,                        ; Ed25519 or ML-DSA-65; P-256 cannot be derived
+}
+
+; A seed's entropy sealed to one encryption key with HPKE.
+sealed-identity-seed = {
+  sealed-identity-seed-binding,
+  4: bstr,                         ; HPKE encapsulated key
+  5: bstr,                         ; HPKE ciphertext of the 32 entropy bytes
+  diem-extensions<5>,
+  application-fields,
+}
+
+; The HPKE info and associated data of a sealed seed: keys 0–3 of the record exactly.
+sealed-identity-seed-context = { sealed-identity-seed-binding }
+
+sealed-identity-seed-binding = (
+  0: "Diem/sealed-identity-seed",
+  1: 1,
+  ; The identity the entropy derives; opening re-derives and checks it.
+  2: bstr .cbor identity-public-key,
+  3: bstr .cbor encryption-public-key,   ; recipient
+)
+
+; ---------------------------------------------------------------------------------------
+; Device linking — Sources/Diem/DeviceLink.swift
+; ---------------------------------------------------------------------------------------
+
+; What a new device asks to join with. At most 4,096 bytes, including unknown fields.
+device-link-request = {
+  0: "Diem/device-link-request",
+  1: 1,
+  2: bstr .cbor device-public-key,
+  ; The key the response is sealed to.
+  3: bstr .cbor p256-encryption-public-key,
+  4: tstr .size (1..64),           ; untrusted display label
+  ; The signature algorithms the new device verifies, without repeats.
+  5: [+ signing-algorithm],
+  diem-extensions<5>,
+  application-fields,
+}
+
+; The QR-only binding of the exact request bytes to the response's HPKE context. At most
+; 4,096 bytes. The application's QR URL carries its unpadded base64url encoding.
+; Never sent to a server.
+device-link-code = {
+  device-link-binding<"Diem/device-link-code">,
+  diem-extensions<3>,
+  application-fields,
+}
+
+; The HPKE info and associated data of a response, from the code. At most 4,096 bytes.
+device-link-context = {
+  device-link-binding<"Diem/device-link-context">,
+  diem-extensions<3>,
+  application-fields,
+}
+
+device-link-binding<tag> = (
+  0: tag,
+  1: 1,
+  2: digest,                       ; SHA-256 of the exact request bytes
+  3: bstr .size 16,                ; fresh random secret
+)
+
+; What the approving device sends, sealed in a response. At most 65,536 bytes. The
+; profile must certify the request's device in its current generation and list key 3.
+device-link-grant = {
+  device-link-grant-header<profile>,
+  diem-extensions<4>,
+  ; Uninterpreted by Diem; each application decides what its own field may carry.
+  application-fields,
+}
+
+device-link-grant-header<granted-profile> = (
+  0: "Diem/device-link-grant",
+  1: 1,
+  2: bstr .cbor granted-profile,   ; the exact published profile bytes
+  3: domain-name,                  ; the domain the profile was published at
+  ; Present when identity custody transfers, sealed to the request's recipient key.
+  ? 4: bstr .cbor sealed-identity-seed,
+)
+
+; A grant sealed with HPKE to the request's P-256 recipient key, with the
+; device-link-context as both info and associated data. At most 65,536 bytes. Encoders
+; write exactly keys 0 and 1.
+device-link-response = {
+  0: bstr .size 65,                ; P-256 encapsulated key; first byte 0x04
+  1: bstr .size (16..65536),       ; ciphertext of a device-link-grant, with its tag
+  diem-extensions<1>,
+  application-fields,
+}

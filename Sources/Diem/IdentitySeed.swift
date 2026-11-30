@@ -81,14 +81,18 @@ public struct IdentitySeed: Sendable {
     case .ed25519, .mlDSA65: break
     case .p256: throw .unsupportedAlgorithm
     }
-    let context = CBOR.record([
+    // HKDF-SHA256 (RFC 5869) with an empty salt, for one 32-byte block.
+    let pseudorandomKey = Self.hmac(key: [], entropy)
+    return Self.hmac(key: pseudorandomKey, Self.derivationInfo(for: algorithm) + [1])
+  }
+
+  /// The canonical HKDF info that derives the identity key seed for `algorithm`.
+  static func derivationInfo(for algorithm: PublicKey.Algorithm) -> [UInt8] {
+    CBOR.record([
       Self.cborKeyTag: .text("Diem/identity-seed"), Self.cborKeyVersion: .unsigned(1),
       Self.cborKeyPurpose: .unsigned(PublicKey.Purpose.identity.rawValue),
       Self.cborKeyAlgorithm: .unsigned(algorithm.rawValue),
     ]).encoded
-    // HKDF-SHA256 (RFC 5869) with an empty salt, for one 32-byte block.
-    let pseudorandomKey = Self.hmac(key: [], entropy)
-    return Self.hmac(key: pseudorandomKey, context + [1])
   }
 
   /// Derives the identity key for `algorithm`.

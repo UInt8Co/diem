@@ -14,7 +14,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test portable contracts
-        run: swift test -j 4
+        # CDDLSampleTests also writes the code's encodings for the CDDL check.
+        run: CDDL_SAMPLES="$PWD/.build/cddl-samples.txt" swift test -j 4
+      - name: Install the CDDL reference validator
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ruby
+          gem install --no-document cddl -v 0.12.14
+      - name: Check the code's encodings against CDDL
+        run: ruby Scripts/check-cddl.rb .build/cddl-samples.txt CDDL/diem.cddl
       - name: Build vector generator
         run: swift build --product diem-vectors -j 4
       - name: Install Swift SDK for WebAssembly
