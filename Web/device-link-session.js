@@ -12,14 +12,17 @@ import {wipe} from './device-link-protocol.js';
 export function linkInstanceFactory(init, protocol) {
   return async function createLinkInstance(wasmURL, signal) {
     let native = await init({module: fetch(wasmURL, {signal}), getImports: () => ({})});
-    let session, device, closed = false, active = false;
+    let session, device, cryptoBackend, closed = false, active = false;
     const dispose = () => {
       if(active || !native) return;
-      const current = native, ending = session;
+      const current = native, ending = session, backend = cryptoBackend;
       native = undefined;
-      session = device = undefined;
+      session = device = cryptoBackend = undefined;
       try { if(ending) current.exports.destroyDeviceLink(ending); }
-      finally { new Uint8Array(current.instance.exports.memory.buffer).fill(0); }
+      finally {
+        backend?.destroy?.();
+        new Uint8Array(current.instance.exports.memory.buffer).fill(0);
+      }
     };
     return {
       destroy() { closed = true; dispose(); },
@@ -31,7 +34,8 @@ export function linkInstanceFactory(init, protocol) {
           let result;
           if(operation === 'begin' && !session) {
             device = await deviceKeys.generate();
-            result = await native.exports.beginDeviceLink(input.label, await linkBackend(device));
+            cryptoBackend = await linkBackend(device);
+            result = await native.exports.beginDeviceLink(input.label, cryptoBackend);
             session = result.session;
             result = {request: result.request, parameter: result.parameter};
           } else if(operation === 'open' && session) {
@@ -41,7 +45,9 @@ export function linkInstanceFactory(init, protocol) {
             seed = opened.seed == null ? undefined : new Uint8Array(opened.seed);
             result = {...opened, seed, device};
           } else if(operation === 'respond' && !session) {
-            result = await protocol.respond(native.exports, input.input, await linkBackend());
+            const responder = await linkBackend();
+            try { result = await protocol.respond(native.exports, input.input, responder); }
+            finally { responder.destroy?.(); }
           } else { throw new Error('Device-link session ended'); }
           if(closed) throw new Error('Device-link session ended');
           returned = true;

@@ -11,18 +11,37 @@ public struct DeviceLinkRequest: Hashable, Sendable {
   public static let cborKeyRecipient: UInt64 = 3
   public static let cborKeyLabel: UInt64 = 4
   public static let cborKeyVerifies: UInt64 = 5
+  /// Wire version of device-link v2 records (X-Wing or P-256 recipient, 32-byte QR secret).
+  public static let wireVersion: UInt64 = 2
   /// The largest encoding, including retained unknown fields.
   public static let maximumBytes = 4096
 
   /// The new device's key.
   public let device: DevicePublicKey
-  /// The P-256 key the response is sealed to.
+  /// The X-Wing (preferred) or P-256 (fallback) key the response is sealed to.
   public let recipient: EncryptionPublicKey
   /// Untrusted display text, between 1 and 64 UTF-8 bytes.
   public let label: String
   /// The signature algorithms the new device can verify, without repeats.
   public let verifies: [PublicKey.Algorithm]
   private var extensions = CBOR.Record()
+
+  /// Whether `algorithm` is accepted as a device-link recipient key (X-Wing preferred, P-256 fallback).
+  public static func supportsRecipient(_ algorithm: EncryptionPublicKey.Algorithm) -> Bool {
+    algorithm == .xWing || algorithm == .p256
+  }
+
+  /// Generates an ephemeral recipient key for device linking, preferring post-quantum hybrid
+  /// X-Wing and falling back to P-256 only when `backend` reports ``DiemError/unsupportedAlgorithm``.
+  public static func makeRecipientKey(using backend: some CryptoBackend) async throws
+    -> EncryptionPrivateKey
+  {
+    do {
+      return try await backend.makeEncryptionKey(.xWing)
+    } catch DiemError.unsupportedAlgorithm {
+      return try await backend.makeEncryptionKey(.p256)
+    }
+  }
 
   public init(
     device: DevicePublicKey, recipient: EncryptionPublicKey, label: String,
@@ -31,7 +50,7 @@ public struct DeviceLinkRequest: Hashable, Sendable {
     guard (1...64).contains(label.utf8.count), !verifies.isEmpty,
       Set(verifies).count == verifies.count
     else { throw .invalidDeviceLink }
-    guard recipient.algorithm == .p256 else { throw .unsupportedAlgorithm }
+    guard Self.supportsRecipient(recipient.algorithm) else { throw .unsupportedAlgorithm }
     self.device = device
     self.recipient = recipient
     self.label = label
@@ -62,7 +81,8 @@ public struct DeviceLinkRequest: Hashable, Sendable {
   public var encoding: [UInt8] {
     CBOR.record(
       [
-        Self.cborKeyTag: .text("Diem/device-link-request"), Self.cborKeyVersion: .unsigned(1),
+        Self.cborKeyTag: .text("Diem/device-link-request"),
+        Self.cborKeyVersion: .unsigned(Self.wireVersion),
         Self.cborKeyDevice: .bytes(device.key.encoding),
         Self.cborKeyRecipient: .bytes(recipient.encoding), Self.cborKeyLabel: .text(label),
         Self.cborKeyVerifies: .array(verifies.map { .unsigned($0.rawValue) }),
@@ -85,7 +105,8 @@ public struct DeviceLinkRequest: Hashable, Sendable {
 }
 
 /// The QR-only binding between a request and the response's HPKE context: the request's
-/// digest and a fresh 16-byte secret.
+/// digest and a fresh 32-byte secret (providing 128-bit post-quantum confidentiality
+/// margin against passive relay interception even over P-256 fallback).
 ///
 /// Only the two devices see the code; never send it to a server.
 public struct DeviceLinkCode: Hashable, Sendable {
@@ -94,23 +115,27 @@ public struct DeviceLinkCode: Hashable, Sendable {
   public static let cborKeyVersion: UInt64 = 1
   public static let cborKeyRequestDigest: UInt64 = 2
   public static let cborKeySecret: UInt64 = 3
+  /// Wire version of device-link v2 records.
+  public static let wireVersion: UInt64 = DeviceLinkRequest.wireVersion
+  /// Length in bytes of the QR-only random secret.
+  public static let secretLength = 32
   /// The largest encoding.
   public static let maximumBytes = 4096
 
   public let requestDigest: Digest
-  /// 16 random bytes.
+  /// 32 random bytes.
   public let secret: [UInt8]
   private var extensions = CBOR.Record()
 
   public init(requestDigest: Digest, secret: [UInt8]) throws(DiemError) {
-    guard secret.count == 16 else { throw .invalidDeviceLink }
+    guard secret.count == Self.secretLength else { throw .invalidDeviceLink }
     self.requestDigest = requestDigest
     self.secret = secret
   }
 
-  /// A code for `request` with a fresh secret from the backend.
+  /// A code for `request` with a fresh 32-byte secret from the backend.
   public init(request: DeviceLinkRequest, using backend: some CryptoBackend) throws(DiemError) {
-    try self.init(requestDigest: request.digest, secret: backend.randomBytes(count: 16))
+    try self.init(requestDigest: request.digest, secret: backend.randomBytes(count: Self.secretLength))
   }
 
   /// Decodes a code from its ``encoding``.
@@ -128,7 +153,8 @@ public struct DeviceLinkCode: Hashable, Sendable {
   public var encoding: [UInt8] {
     CBOR.record(
       [
-        Self.cborKeyTag: .text("Diem/device-link-code"), Self.cborKeyVersion: .unsigned(1),
+        Self.cborKeyTag: .text("Diem/device-link-code"),
+        Self.cborKeyVersion: .unsigned(Self.wireVersion),
         Self.cborKeyRequestDigest: .bytes(requestDigest.bytes),
         Self.cborKeySecret: .bytes(secret),
       ], retaining: extensions
@@ -162,6 +188,8 @@ public struct DeviceLinkContext: Hashable, Sendable {
   public static let cborKeyVersion: UInt64 = 1
   public static let cborKeyRequestDigest: UInt64 = 2
   public static let cborKeySecret: UInt64 = 3
+  /// Wire version of device-link v2 records.
+  public static let wireVersion: UInt64 = DeviceLinkRequest.wireVersion
   /// The largest encoding.
   public static let maximumBytes = 4096
 
@@ -170,7 +198,7 @@ public struct DeviceLinkContext: Hashable, Sendable {
   private var extensions = CBOR.Record()
 
   public init(requestDigest: Digest, secret: [UInt8]) throws(DiemError) {
-    guard secret.count == 16 else { throw .invalidDeviceLink }
+    guard secret.count == DeviceLinkCode.secretLength else { throw .invalidDeviceLink }
     self.requestDigest = requestDigest
     self.secret = secret
   }
@@ -196,7 +224,8 @@ public struct DeviceLinkContext: Hashable, Sendable {
   public var encoding: [UInt8] {
     CBOR.record(
       [
-        Self.cborKeyTag: .text("Diem/device-link-context"), Self.cborKeyVersion: .unsigned(1),
+        Self.cborKeyTag: .text("Diem/device-link-context"),
+        Self.cborKeyVersion: .unsigned(Self.wireVersion),
         Self.cborKeyRequestDigest: .bytes(requestDigest.bytes),
         Self.cborKeySecret: .bytes(secret),
       ], retaining: extensions
@@ -270,7 +299,8 @@ public struct DeviceLinkGrant: Hashable, Sendable {
   /// The canonical encoding.
   public var encoding: [UInt8] {
     var fields: [UInt64: CBOR] = [
-      Self.cborKeyTag: .text("Diem/device-link-grant"), Self.cborKeyVersion: .unsigned(1),
+      Self.cborKeyTag: .text("Diem/device-link-grant"),
+      Self.cborKeyVersion: .unsigned(DeviceLinkRequest.wireVersion),
       Self.cborKeyProfile: .bytes(profile), Self.cborKeyDomain: .text(domain.name),
     ]
     if let seed { fields[Self.cborKeySeed] = .bytes(seed.encoding) }
@@ -365,10 +395,20 @@ public enum DeviceLinkResponse {
     guard recipientKey.publicKey == request.recipient else { throw DiemError.identityMismatch }
     let fields = try CBOR(decoding: bytes).recordValue(
       requiredKeys: cborKeyEncapsulatedKey..<(cborKeyCiphertext + 1))
+    let expectedEncLength: Int
+    switch request.recipient.algorithm {
+    case .xWing: expectedEncLength = 1120
+    case .p256: expectedEncLength = 65
+    default: throw DiemError.unsupportedAlgorithm
+    }
+    let encapsulatedKey = try fields[cborKeyEncapsulatedKey]!.bytesValue(count: expectedEncLength)
+    if request.recipient.algorithm == .p256, encapsulatedKey.first != 4 {
+      throw DiemError.invalidDeviceLink
+    }
     let box = try SealedBox(
-      encapsulatedKey: fields[cborKeyEncapsulatedKey]!.bytesValue(count: 65),
+      encapsulatedKey: encapsulatedKey,
       ciphertext: fields[cborKeyCiphertext]!.bytesValue())
-    guard box.encapsulatedKey.first == 4, box.ciphertext.count >= 16 else {
+    guard box.ciphertext.count >= 16 else {
       throw DiemError.invalidDeviceLink
     }
     var context = DeviceLinkContext(code: code).encoding
@@ -383,14 +423,14 @@ public enum DeviceLinkResponse {
   }
 }
 
-/// A bounded device-link record with a text tag at key 0 and version 1 at key 1. Malformed
+/// A bounded device-link record with a text tag at key 0 and version 2 at key 1. Malformed
 /// or oversized records are ``DiemError/invalidDeviceLink``.
 private func deviceLinkRecord(
   _ bytes: [UInt8], tag: String, maximumBytes: Int, requiredKeys: Range<UInt64>
 ) throws(DiemError) -> CBOR.Record {
   guard bytes.count <= maximumBytes,
     let record = try? CBOR(decoding: bytes).recordValue(
-      tag: .text(tag), version: 1, requiredKeys: requiredKeys)
+      tag: .text(tag), version: DeviceLinkRequest.wireVersion, requiredKeys: requiredKeys)
   else { throw .invalidDeviceLink }
   return record
 }

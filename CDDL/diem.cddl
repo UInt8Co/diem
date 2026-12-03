@@ -138,14 +138,23 @@ encryption-key-material = (
   p256-encryption-key-material //
   ; X25519, HKDF-SHA256, ChaCha20-Poly1305. Not post-quantum.
   3: 3, 4: bstr .size 32 //
-  ; X-Wing (ML-KEM-768 with X25519), HKDF-SHA256, AES-256-GCM; the post-quantum default.
-  3: 6, 4: bstr .size 1216
+  xwing-encryption-key-material
 )
 
 ; P-256, HKDF-SHA256, AES-256-GCM, with a SEC1 uncompressed point (first byte 0x04).
 ; Not post-quantum.
 p256-encryption-key-material = ( 3: 4, 4: bstr .size 65 )
 p256-encryption-public-key = encryption-public-key-of<p256-encryption-key-material>
+
+; X-Wing (ML-KEM-768 with X25519), HKDF-SHA256 and AES-256-GCM; the post-quantum default.
+xwing-encryption-key-material = ( 3: 6, 4: bstr .size 1216 )
+xwing-encryption-public-key = encryption-public-key-of<xwing-encryption-key-material>
+
+; Accepted device-link recipient keys: X-Wing (preferred) or P-256 (fallback).
+device-link-recipient-key = encryption-public-key-of<
+  xwing-encryption-key-material //
+  p256-encryption-key-material
+>
 
 ; ---------------------------------------------------------------------------------------
 ; Signed messages — Sources/Diem/SignedMessage.swift
@@ -300,10 +309,10 @@ sealed-identity-seed-binding = (
 ; What a new device asks to join with. At most 4,096 bytes, including unknown fields.
 device-link-request = {
   0: "Diem/device-link-request",
-  1: 1,
+  1: 2,
   2: bstr .cbor device-public-key,
-  ; The key the response is sealed to.
-  3: bstr .cbor p256-encryption-public-key,
+  ; The key the response is sealed to (X-Wing preferred, P-256 fallback).
+  3: bstr .cbor device-link-recipient-key,
   4: tstr .size (1..64),           ; untrusted display label
   ; The signature algorithms the new device verifies, without repeats.
   5: [+ signing-algorithm],
@@ -329,9 +338,9 @@ device-link-context = {
 
 device-link-binding<tag> = (
   0: tag,
-  1: 1,
+  1: 2,
   2: digest,                       ; SHA-256 of the exact request bytes
-  3: bstr .size 16,                ; fresh random secret
+  3: bstr .size 32,                ; fresh 256-bit random secret
 )
 
 ; What the approving device sends, sealed in a response. At most 65,536 bytes. The
@@ -345,18 +354,19 @@ device-link-grant = {
 
 device-link-grant-header<granted-profile> = (
   0: "Diem/device-link-grant",
-  1: 1,
+  1: 2,
   2: bstr .cbor granted-profile,   ; the exact published profile bytes
   3: domain-name,                  ; the domain the profile was published at
   ; Present when identity custody transfers, sealed to the request's recipient key.
   ? 4: bstr .cbor sealed-identity-seed,
 )
 
-; A grant sealed with HPKE to the request's P-256 recipient key, with the
+; A grant sealed with HPKE to the request's recipient key (X-Wing or P-256), with the
 ; device-link-context as both info and associated data. At most 65,536 bytes. Encoders
 ; write exactly keys 0 and 1.
 device-link-response = {
-  0: bstr .size 65,                ; P-256 encapsulated key; first byte 0x04
+  ; X-Wing (1,120 bytes) or P-256 (65 bytes, first byte 0x04), matching the request recipient.
+  0: bstr .size 1120 / bstr .size 65,
   1: bstr .size (16..65536),       ; ciphertext of a device-link-grant, with its tag
   diem-extensions<1>,
   application-fields,

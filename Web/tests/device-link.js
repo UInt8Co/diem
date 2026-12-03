@@ -8,10 +8,10 @@ async function rejects(action, message) {
   try { await action(); } catch { return; }
   throw new Error(`Expected rejection: ${message}`);
 }
-// Diem's native fixed vector (Tests/DiemTests/DeviceLinkTests.swift): an Ed25519 device,
-// P-256 recipient scalar 1, label "Interop desktop", verifies [Ed25519], secret 00…0f.
-const nativeRequest = fromHex('a60078184469656d2f6465766963652d6c696e6b2d726571756573740101025834a500684469656d2f6b6579010302020301045820ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c035855a500684469656d2f6b6579010302030304045841046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5046f496e7465726f70206465736b746f70058101');
-const nativeParameter = 'pAB1RGllbS9kZXZpY2UtbGluay1jb2RlAQECWCB5bcYJnJBPHhK7cueBvy1EMTEFUMlXUSCW-tfJj2X8kQNQAAECAwQFBgcICQoLDA0ODw';
+// Diem's native fixed v2 vector (Tests/DiemTests/DeviceLinkTests.swift): an Ed25519 device,
+// P-256 recipient scalar 1, label "Interop desktop", verifies [Ed25519], 32-byte secret 00…1f.
+const nativeRequest = fromHex('a60078184469656d2f6465766963652d6c696e6b2d726571756573740102025834a500684469656d2f6b6579010302020301045820ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c035855a500684469656d2f6b6579010302030304045841046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5046f496e7465726f70206465736b746f70058101');
+const nativeParameter = 'pAB1RGllbS9kZXZpY2UtbGluay1jb2RlAQICWCDs3HR3pPFbskkLbMfUrgHa-hTUY_oMJLB9NATT67ttFgNYIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
 
 /** Request binding, QR parsing and bounds; round trips run in link-custody.js. */
 export async function run() {
@@ -30,14 +30,14 @@ export async function run() {
   for(const parameter of ['', 'A', nativeParameter + '=', ' ' + nativeParameter, nativeParameter + '\n', '+' + nativeParameter, 'x'.repeat(5463)]) {
     await rejects(() => diem.deviceLink.inspect(parameter, nativeRequest), 'malformed QR text');
   }
-  const code = decode(fromHex('a400754469656d2f6465766963652d6c696e6b2d636f64650101025820796dc6099c904f1e12bb72e781bf2d4431310550c957512096fad7c98f65fc910350000102030405060708090a0b0c0d0e0f'));
+  const code = decode(fromHex('a400754469656d2f6465766963652d6c696e6b2d636f64650102025820ecdc7477a4f15bb2490b6cc7d4ae01dafa14d463fa0c24b07d3404d3ebbb6d16035820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f'));
   for(const index of [0, 31]) {
     const tampered = structuredClone(code); tampered[2][index] ^= 1;
     await rejects(() => diem.deviceLink.inspect(base64url(encode(tampered)), nativeRequest), `digest byte ${index}`);
   }
   const substituted = await diem.deviceLink.begin('Relay substitution');
   await rejects(() => diem.deviceLink.inspect(nativeParameter, substituted.request), 'relay swaps the request');
-  for(const [key, value] of [[0, 'Blah/device-link-request'], [1, 2], [4, ''], [5, []], [5, [1, 1]]]) {
+  for(const [key, value] of [[0, 'Blah/device-link-request'], [1, 1], [1, 3], [4, ''], [5, []], [5, [1, 1]]]) {
     const request = decode(nativeRequest); request[key] = value;
     const encoding = new Uint8Array(encode(request));
     const matching = structuredClone(code); matching[2] = new Uint8Array(await crypto.subtle.digest('SHA-256', encoding));

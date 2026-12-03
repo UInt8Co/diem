@@ -108,20 +108,26 @@ import Testing
       SealedIdentitySeed.context(identityKey: seeded.profile.identityKey, recipient: recipient.publicKey)) { _ in }
 
     // Device linking: a new device asks to join `seeded`, which certifies it and grants it.
+    let xwingRecipient = try await backend.makeEncryptionKey(.xWing)
+    let xwingSealed = try await seed.sealed(to: xwingRecipient.publicKey, identity: seeded.profile.identityKey, using: backend)
     let newDevice = try await DevicePrivateKey.generate(.ed25519, using: backend)
-    let request = try DeviceLinkRequest(device: newDevice.publicKey, recipient: recipient.publicKey,
+    let request = try DeviceLinkRequest(device: newDevice.publicKey, recipient: xwingRecipient.publicKey,
       label: "Desktop", verifies: [.ed25519])
-    let code = try DeviceLinkCode(requestDigest: request.digest, secret: Array(0..<16))
+    let p256Request = try DeviceLinkRequest(device: newDevice.publicKey, recipient: recipient.publicKey,
+      label: "Legacy", verifies: [.ed25519])
+    let code = try DeviceLinkCode(requestDigest: request.digest, secret: Array(0..<32))
+    let p256Code = try DeviceLinkCode(requestDigest: p256Request.digest, secret: Array(0..<32))
     let decodeRequest: ([UInt8]) throws -> Void = { _ = try DeviceLinkRequest(encoding: $0) }
     let decodeCode: ([UInt8]) throws -> Void = { _ = try DeviceLinkCode(encoding: $0) }
     let decodeContext: ([UInt8]) throws -> Void = { _ = try DeviceLinkContext(encoding: $0) }
     let decodeGrant: ([UInt8]) throws -> Void = { _ = try DeviceLinkGrant(encoding: $0) }
-    try await samples.valid("device-link-request", "link-request", request.encoding, decodeRequest)
+    try await samples.valid("device-link-request", "link-request-xwing", request.encoding, decodeRequest)
+    try await samples.valid("device-link-request", "link-request-p256", p256Request.encoding, decodeRequest)
     try await samples.valid("device-link-code", "link-code", code.encoding, decodeCode)
     try await samples.valid("device-link-context", "link-context", DeviceLinkContext(code: code).encoding, decodeContext)
     try await samples.invalid("device-link-context", "link-code-as-context", code.encoding, decodeContext)
     try await samples.invalid("device-link-code", "link-code-short-secret",
-      code.encoding.replacing(3, .bytes(Array(0..<15))), decodeCode)
+      code.encoding.replacing(3, .bytes(Array(0..<16))), decodeCode)
     let x25519 = try await backend.makeEncryptionKey(.x25519).publicKey
     try await samples.invalid("device-link-request", "link-request-x25519-recipient",
       request.encoding.replacing(3, .bytes(x25519.encoding)), decodeRequest)
@@ -137,21 +143,28 @@ import Testing
     let grants = [
       ("link-grant", try DeviceLinkGrant(profile: approver.profile, domain: domain)),
       ("link-grant-seed-application", try DeviceLinkGrant(profile: approver.profile, domain: domain,
-        seed: sealed, applications: [.test: .map([.unsigned(1): .unsigned(2)])])),
+        seed: xwingSealed, applications: [.test: .map([.unsigned(1): .unsigned(2)])])),
     ]
     for (label, grant) in grants {
       try await samples.valid("device-link-grant", label, grant.encoding, decodeGrant)
       let response = try await DeviceLinkResponse.seal(grant, as: ProfileRecord.self, for: request,
         code: code, using: backend) { _, _ in }
-      try await samples.valid("device-link-response", "\(label)-response", response) {
-        _ = try await DeviceLinkResponse.open($0, as: ProfileRecord.self, recipientKey: recipient,
+      try await samples.valid("device-link-response", "\(label)-xwing-response", response) {
+        _ = try await DeviceLinkResponse.open($0, as: ProfileRecord.self, recipientKey: xwingRecipient,
           request: request, code: code, using: self.backend) { _, _ in }
       }
       try await samples.invalid("device-link-response", "\(label)-response-short-key",
         response.replacing(0, .bytes(Array(repeating: 4, count: 32)))) {
-        _ = try await DeviceLinkResponse.open($0, as: ProfileRecord.self, recipientKey: recipient,
+        _ = try await DeviceLinkResponse.open($0, as: ProfileRecord.self, recipientKey: xwingRecipient,
           request: request, code: code, using: self.backend) { _, _ in }
       }
+    }
+    let p256Grant = try DeviceLinkGrant(profile: approver.profile, domain: domain, seed: sealed)
+    let p256Response = try await DeviceLinkResponse.seal(p256Grant, as: ProfileRecord.self, for: p256Request,
+      code: p256Code, using: backend) { _, _ in }
+    try await samples.valid("device-link-response", "link-grant-p256-response", p256Response) {
+      _ = try await DeviceLinkResponse.open($0, as: ProfileRecord.self, recipientKey: recipient,
+        request: p256Request, code: p256Code, using: self.backend) { _, _ in }
     }
     try await samples.invalid("device-link-grant", "link-grant-single-label-domain",
       grants[0].1.encoding.replacing(3, .text("localhost")), decodeGrant)

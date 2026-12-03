@@ -53,16 +53,21 @@ public struct BrowserBackend: CryptoBackend, @unchecked Sendable {
 
   public func makeEncryptionKey(_ algorithm: EncryptionPublicKey.Algorithm,
     restoring rawRepresentation: [UInt8]?) async throws -> EncryptionPrivateKey {
-    guard algorithm == .p256, rawRepresentation == nil else { throw DiemError.unsupportedAlgorithm }
-    return try EncryptionPrivateKey(publicKey: EncryptionPublicKey(algorithm: .p256,
-      rawRepresentation: bytes(crypto.encryptionPublicKey!())), protection: .software,
+    guard (algorithm == .xWing || algorithm == .p256), rawRepresentation == nil else {
+      throw DiemError.unsupportedAlgorithm
+    }
+    let raw = bytes(crypto.encryptionPublicKey!(Int(algorithm.rawValue)))
+    let expectedLength = algorithm == .xWing ? 1216 : 65
+    guard raw.count == expectedLength else { throw DiemError.unsupportedAlgorithm }
+    return try EncryptionPrivateKey(publicKey: EncryptionPublicKey(algorithm: algorithm,
+      rawRepresentation: raw), protection: .software,
       rawRepresentation: nil) { box, context in
         secretBytes(try await JSPromise(crypto.open!(box.encapsulatedKey, box.ciphertext, context).object!)!.value)
       }
   }
 
   public func seal(_ plaintext: [UInt8], to key: EncryptionPublicKey, context: [UInt8]) async throws -> SealedBox {
-    guard key.algorithm == .p256 else { throw DiemError.unsupportedAlgorithm }
+    guard key.algorithm == .xWing || key.algorithm == .p256 else { throw DiemError.unsupportedAlgorithm }
     let box = try await JSPromise(crypto.seal!(key.rawRepresentation, plaintext, context).object!)!.value.object!
     return SealedBox(encapsulatedKey: bytes(box.encapsulatedKey), ciphertext: bytes(box.ciphertext))
   }

@@ -7,7 +7,7 @@ import Testing
 @Suite struct DeviceLinkTests {
   let backend = TestBackend()
   let domain = try! DomainName("link.example")
-  let secret = [UInt8](0..<16)
+  let secret = [UInt8](0..<32)
   let seed = try! IdentitySeed(entropy: Array(repeating: 8, count: 32))
   let accept: (ProfileRecord, DeviceLinkGrant) throws -> Void = { _, _ in }
 
@@ -19,10 +19,12 @@ import Testing
       deviceKey: .generate(.ed25519, using: backend), profileLifetime: lifetime, using: backend)
   }
 
-  func request(label: String = "Desktop", verifies: [PublicKey.Algorithm] = [.ed25519])
-    async throws -> (DeviceLinkRequest, EncryptionPrivateKey)
-  {
-    let recipient = try await backend.makeEncryptionKey(.p256)
+  func request(
+    label: String = "Desktop",
+    verifies: [PublicKey.Algorithm] = [.ed25519],
+    recipientAlgorithm: EncryptionPublicKey.Algorithm = .xWing
+  ) async throws -> (DeviceLinkRequest, EncryptionPrivateKey) {
+    let recipient = try await backend.makeEncryptionKey(recipientAlgorithm)
     return (try await DeviceLinkRequest(device: DevicePrivateKey.generate(.ed25519, using: backend).publicKey,
       recipient: recipient.publicKey, label: label, verifies: verifies), recipient)
   }
@@ -38,14 +40,14 @@ import Testing
   }
 
   func context(_ code: DeviceLinkCode) -> [UInt8] {
-    CBOR.record([0: .text("Diem/device-link-context"), 1: .unsigned(1),
+    CBOR.record([0: .text("Diem/device-link-context"), 1: .unsigned(2),
       2: .bytes(code.requestDigest.bytes), 3: .bytes(code.secret)]).encoded
   }
 
   func plaintext(_ profile: ProfileRecord, domain: DomainName? = nil, seed: SealedIdentitySeed? = nil,
     applications: [ApplicationID: CBOR] = [:]
   ) -> [UInt8] {
-    var fields: [UInt64: CBOR] = [0: .text("Diem/device-link-grant"), 1: .unsigned(1),
+    var fields: [UInt64: CBOR] = [0: .text("Diem/device-link-grant"), 1: .unsigned(2),
       2: .bytes(profile.encoding), 3: .text((domain ?? self.domain).name)]
     if let seed { fields[4] = .bytes(seed.encoding) }
     return CBOR.record(fields, applications: applications).encoded
@@ -74,10 +76,10 @@ import Testing
         UInt8(String(characters[$0...($0 + 1)]), radix: 16)!
       }
     }
-    // Ed25519 seed 07 x 32 and P-256 scalar 1; assembled independently from the key vectors.
-    let expectedRequest = hex("a60078184469656d2f6465766963652d6c696e6b2d726571756573740101025834a500684469656d2f6b6579010302020301045820ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c035855a500684469656d2f6b6579010302030304045841046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5046f496e7465726f70206465736b746f70058101")
-    let expectedCode = hex("a400754469656d2f6465766963652d6c696e6b2d636f64650101025820796dc6099c904f1e12bb72e781bf2d4431310550c957512096fad7c98f65fc910350000102030405060708090a0b0c0d0e0f")
-    let expectedContext = hex("a40078184469656d2f6465766963652d6c696e6b2d636f6e746578740101025820796dc6099c904f1e12bb72e781bf2d4431310550c957512096fad7c98f65fc910350000102030405060708090a0b0c0d0e0f")
+    // Ed25519 seed 07 x 32, P-256 scalar 1, v2 records, 32-byte secret 00…1f; assembled independently.
+    let expectedRequest = hex("a60078184469656d2f6465766963652d6c696e6b2d726571756573740102025834a500684469656d2f6b6579010302020301045820ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c035855a500684469656d2f6b6579010302030304045841046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5046f496e7465726f70206465736b746f70058101")
+    let expectedCode = hex("a400754469656d2f6465766963652d6c696e6b2d636f64650102025820ecdc7477a4f15bb2490b6cc7d4ae01dafa14d463fa0c24b07d3404d3ebbb6d16035820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+    let expectedContext = hex("a40078184469656d2f6465766963652d6c696e6b2d636f6e746578740102025820ecdc7477a4f15bb2490b6cc7d4ae01dafa14d463fa0c24b07d3404d3ebbb6d16035820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     let device = try DevicePrivateKey(await backend.makePrivateKey(.ed25519, for: .device,
       restoring: Array(repeating: 7, count: 32)))
     let recipient = try await backend.makeEncryptionKey(.p256, restoring: Array(repeating: 0, count: 31) + [1])
@@ -85,9 +87,9 @@ import Testing
       label: "Interop desktop", verifies: [.ed25519])
     let code = try code(request)
     #expect(request.encoding == expectedRequest)
-    #expect(request.digest.description == "796dc6099c904f1e12bb72e781bf2d4431310550c957512096fad7c98f65fc91")
+    #expect(request.digest.description == "ecdc7477a4f15bb2490b6cc7d4ae01dafa14d463fa0c24b07d3404d3ebbb6d16")
     #expect(code.encoding == expectedCode)
-    #expect(code.parameter == "pAB1RGllbS9kZXZpY2UtbGluay1jb2RlAQECWCB5bcYJnJBPHhK7cueBvy1EMTEFUMlXUSCW-tfJj2X8kQNQAAECAwQFBgcICQoLDA0ODw")
+    #expect(code.parameter == "pAB1RGllbS9kZXZpY2UtbGluay1jb2RlAQICWCDs3HR3pPFbskkLbMfUrgHa-hTUY_oMJLB9NATT67ttFgNYIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f")
     #expect(DeviceLinkContext(code: code).encoding == expectedContext)
     #expect(try DeviceLinkRequest(encoding: expectedRequest).encoding == expectedRequest)
     #expect(try DeviceLinkCode(encoding: expectedCode).encoding == expectedCode)
@@ -100,7 +102,7 @@ import Testing
     let profile = hex(try #require(fixture.vectors.first { $0.algorithm == 1 }).profile)
     let grant = try DeviceLinkGrant(profile: profile, domain: DomainName("vectors.example"),
       applications: [.test: .bytes([1])])
-    let expectedGrant = hex("a50076") + Array("Diem/device-link-grant".utf8) + hex("01010259")
+    let expectedGrant = hex("a50076") + Array("Diem/device-link-grant".utf8) + hex("01020259")
       + [UInt8(profile.count >> 8), UInt8(profile.count & 0xff)] + profile
       + hex("036f") + Array("vectors.example".utf8) + hex("70") + Array("org.example.test".utf8) + hex("4101")
     #expect(grant.encoding == expectedGrant)
@@ -119,7 +121,7 @@ import Testing
     for (bytes, decode) in zip(encodings, decoders) {
       let extended = try replacing(bytes, 99, .text("future"))
       #expect(try decode(extended) == extended)
-      for (key, value): (UInt64, CBOR?) in [(0, .unsigned(17)), (1, .unsigned(2)), (0, nil), (2, nil), (3, nil)] {
+      for (key, value): (UInt64, CBOR?) in [(0, .unsigned(17)), (1, .unsigned(1)), (1, .unsigned(3)), (0, nil), (2, nil), (3, nil)] {
         #expect(throws: DiemError.invalidDeviceLink) { try decode(replacing(bytes, key, value)) }
       }
     }
@@ -134,7 +136,7 @@ import Testing
       try DeviceLinkRequest(device: request.device, recipient: x25519.publicKey, label: "x", verifies: [.ed25519])
     }
     // Unknown fields count towards the request bound and its digest.
-    let overhead = try replacing(request.encoding, 99, .bytes(Array(repeating: 0, count: 4000))).count - 4000
+    let overhead = try replacing(request.encoding, 99, .bytes(Array(repeating: 0, count: 2500))).count - 2500
     _ = try DeviceLinkRequest(encoding: replacing(request.encoding, 99, .bytes(Array(repeating: 0, count: 4096 - overhead))))
     #expect(throws: DiemError.invalidDeviceLink) {
       try DeviceLinkRequest(encoding: replacing(request.encoding, 99, .bytes(Array(repeating: 0, count: 4097 - overhead))))
@@ -148,21 +150,29 @@ import Testing
     #expect(try DeviceLinkCode(parameter: code.parameter) == code)
     #expect(code.matches(request.encoding))
     let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
-    let last = alphabet.firstIndex(of: code.parameter.last!)!
-    let nonzeroPadBits = String(code.parameter.dropLast()) + String(alphabet[last ^ 1])
+    // Add a 2-byte extension field so encoding.count % 3 != 0 and the final base64url char has pad bits.
+    let paddedBytes = try replacing(code.encoding, 9, .unsigned(1))
+    #expect(paddedBytes.count % 3 != 0)
+    let paddedParam = Base64URL.encode(paddedBytes)
+    let last = alphabet.firstIndex(of: paddedParam.last!)!
+    let nonzeroPadBits = String(paddedParam.dropLast()) + String(alphabet[last ^ 1])
     for malformed in ["", code.parameter + "=", " " + code.parameter, "+" + code.parameter, nonzeroPadBits,
       String(repeating: "A", count: 5463)] {
       #expect(throws: DiemError.invalidDeviceLink) { try DeviceLinkCode(parameter: malformed) }
     }
-    for count in [15, 17] {
+    for count in [16, 31, 33] {
       #expect(throws: DiemError.invalidDeviceLink) {
         try DeviceLinkCode(requestDigest: request.digest, secret: Array(repeating: 0, count: count))
+      }
+      #expect(throws: DiemError.invalidDeviceLink) {
+        try DeviceLinkContext(requestDigest: request.digest, secret: Array(repeating: 0, count: count))
       }
     }
   }
 
-  @Test func grantsRoundTripWithAndWithoutCustody() async throws {
-    let (request, recipient) = try await request()
+  @Test(arguments: [EncryptionPublicKey.Algorithm.xWing, .p256])
+  func grantsRoundTripWithAndWithoutCustody(recipientAlgorithm: EncryptionPublicKey.Algorithm) async throws {
+    let (request, recipient) = try await request(recipientAlgorithm: recipientAlgorithm)
     let code = try code(request)
     var alice = try await identity()
     try await alice.add(request.device)
@@ -185,6 +195,37 @@ import Testing
     }
   }
 
+  @Test func recipientKeyPrefersXWingAndFallsBackToP256() async throws {
+    struct P256OnlyBackend: CryptoBackend {
+      let base: TestBackend
+      var now: UInt64 { base.now }
+      func randomBytes(count: Int) -> [UInt8] { base.randomBytes(count: count) }
+      func makePrivateKey(_ algorithm: PublicKey.Algorithm, for purpose: PublicKey.Purpose, restoring raw: [UInt8]?) async throws -> PrivateKey {
+        try await base.makePrivateKey(algorithm, for: purpose, restoring: raw)
+      }
+      func isValidSignature(_ signature: [UInt8], for message: [UInt8], by key: PublicKey) async throws -> Bool {
+        try await base.isValidSignature(signature, for: message, by: key)
+      }
+      func makeEncryptionKey(_ algorithm: EncryptionPublicKey.Algorithm, restoring raw: [UInt8]?) async throws -> EncryptionPrivateKey {
+        guard algorithm == .p256 else { throw DiemError.unsupportedAlgorithm }
+        return try await base.makeEncryptionKey(algorithm, restoring: raw)
+      }
+      func seal(_ plaintext: [UInt8], to key: EncryptionPublicKey, context: [UInt8]) async throws -> SealedBox {
+        guard key.algorithm == .p256 else { throw DiemError.unsupportedAlgorithm }
+        return try await base.seal(plaintext, to: key, context: context)
+      }
+    }
+    let preferred = try await DeviceLinkRequest.makeRecipientKey(using: backend)
+    #expect(preferred.publicKey.algorithm == .xWing)
+    let fallback = try await DeviceLinkRequest.makeRecipientKey(using: P256OnlyBackend(base: backend))
+    #expect(fallback.publicKey.algorithm == .p256)
+    // Generated code always carries a 32-byte secret.
+    let device = try await DevicePrivateKey.generate(.ed25519, using: backend).publicKey
+    let req = try DeviceLinkRequest(device: device, recipient: preferred.publicKey, label: "PQ", verifies: [.ed25519])
+    let generatedCode = try DeviceLinkCode(request: req, using: backend)
+    #expect(generatedCode.secret.count == 32)
+  }
+
   @Test func openingRejectsWrongBindingsAndTampering() async throws {
     let (request, recipient) = try await request()
     let code = try code(request)
@@ -194,8 +235,8 @@ import Testing
     let response = try await rawResponse(grant, request: request, code: code)
     var tampered = response
     tampered[tampered.count - 1] ^= 1
-    let other = try await backend.makeEncryptionKey(.p256)
-    let wrongSecret = try DeviceLinkCode(requestDigest: request.digest, secret: Array(repeating: 99, count: 16))
+    let other = try await backend.makeEncryptionKey(.xWing)
+    let wrongSecret = try DeviceLinkCode(requestDigest: request.digest, secret: Array(repeating: 99, count: 32))
     let wrongDigest = try DeviceLinkCode(requestDigest: Digest(hashing: [1]), secret: secret)
     await #expect(throws: (any Error).self) { try await open(response, recipient, request, code: wrongSecret) }
     await #expect(throws: DiemError.invalidDeviceLink) { try await open(response, recipient, request, code: wrongDigest) }
@@ -203,6 +244,9 @@ import Testing
     await #expect(throws: DiemError.identityMismatch) { try await open(response, other, request, code: code) }
     let toOther = try await rawResponse(grant, request: request, code: code, recipient: other.publicKey)
     await #expect(throws: (any Error).self) { try await open(toOther, recipient, request, code: code) }
+    // Encapsulated key length must match the request's recipient algorithm.
+    let p256Enc = try replacing(response, 0, .bytes([4] + Array(repeating: 1, count: 64)))
+    await #expect(throws: DiemError.invalidEncoding) { try await open(p256Enc, recipient, request, code: code) }
     // The application's check runs on the verified profile and grant and can refuse it.
     await #expect(throws: DiemError.deviceNotListed) {
       try await open(response, recipient, request, code: code) { _, _ in throw DiemError.deviceNotListed }

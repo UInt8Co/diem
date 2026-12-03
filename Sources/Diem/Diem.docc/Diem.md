@@ -149,9 +149,10 @@ for hardware stores such as Secure Enclave.
 
 A new device joins an identity by QR code without the identity key leaving the approving
 device, unless the approver chooses to transfer custody. The new device makes a
-``DeviceLinkRequest`` (its device key, a P-256 recipient key, a display label and the
+``DeviceLinkRequest`` (its device key, an ephemeral X-Wing post-quantum hybrid recipient
+key — or P-256 fallback where X-Wing is unavailable — a display label and the
 algorithms it can verify) and shows its ``DeviceLinkCode``, the request's digest and a
-16-byte secret, as a QR code. The application chooses the QR URL and its parameter name;
+32-byte secret, as a QR code. The application chooses the QR URL and its parameter name;
 Diem supplies the code's strict base64url `parameter`. The request itself travels over any
 channel; the approver checks the received bytes with `matches(_:)` and calls
 `requireCompatible(identityKey:device:)` before certifying the device and publishing the
@@ -162,7 +163,7 @@ was published at, optionally the ``SealedIdentitySeed`` sealed to the request's 
 and application fields under their IDs, which Diem does not interpret or restrict. A
 ``DeviceLinkResponse`` is the grant sealed with HPKE whose info and associated data are
 the ``DeviceLinkContext``, so only the device that scanned the code can open it. Records
-are tagged `Diem/device-link-request`, `-code`, `-context` and `-grant`, version 1;
+are tagged `Diem/device-link-request`, `-code`, `-context` and `-grant`, version 2;
 requests, codes and contexts are bounded to 4,096 bytes and grants and responses to
 65,536, and failures of these records are ``DiemError/invalidDeviceLink``.
 
