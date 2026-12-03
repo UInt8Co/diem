@@ -17,9 +17,14 @@ public final class DeviceKeysTest {
       byte[] message = new byte[] {1, 2, 3};
       byte[] signature = keys.sign(message);
       assertEquals(64, signature.length);
+      java.math.BigInteger s = new java.math.BigInteger(1, java.util.Arrays.copyOfRange(signature, 32, 64));
+      assertTrue(s.signum() > 0 && s.compareTo(P256HPKE.P256_HALF_N) <= 0);
       AndroidDeviceKeys restored = AndroidDeviceKeys.restore(prefix);
       assertTrue(java.util.Arrays.equals(keys.signingPublicKey(), restored.signingPublicKey()));
-      assertEquals(64, restored.sign(message).length);
+      byte[] restoredSig = restored.sign(message);
+      assertEquals(64, restoredSig.length);
+      java.math.BigInteger restoredS = new java.math.BigInteger(1, java.util.Arrays.copyOfRange(restoredSig, 32, 64));
+      assertTrue(restoredS.signum() > 0 && restoredS.compareTo(P256HPKE.P256_HALF_N) <= 0);
     } finally {
       java.security.KeyStore store = java.security.KeyStore.getInstance("AndroidKeyStore");
       store.load(null); store.deleteEntry(prefix + ".sign"); store.deleteEntry(prefix + ".wrap");

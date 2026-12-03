@@ -263,13 +263,18 @@ export async function exerciseHosting({diem, check, base, alice, bob}) {
   const precise = await hosting.publish('id.example', generic, {transport, solver: work => hosting.solve(work)});
   check(precise.revision === '9007199254740993', 'Kind-independent publication and exact revision');
 
+  await reject(() => hosting.solve({...golden, requiredBits: 29}), 'unsolvable');
+  await reject(() => hosting.solve({...golden, requiredBits: 64}), 'unsolvable');
+  await reject(() => hosting.solve({...golden, requiredBits: 12}, {maxBits: 11}), 'unsolvable');
+  await reject(() => hosting.solve(golden, {maxBits: -1}), error => error instanceof TypeError);
+  await reject(() => hosting.solve(golden, {maxBits: 65}), error => error instanceof TypeError);
   const controller = new AbortController();
   setTimeout(() => controller.abort(), 0);
-  await reject(() => hosting.solve({...golden, requiredBits: 64}, {signal: controller.signal}), 'cancelled');
+  await reject(() => hosting.solve({...golden, requiredBits: 64}, {signal: controller.signal, maxBits: 64}), 'cancelled');
   const solverAbort = new AbortController();
   let settled = false;
   const pending = hosting.publish('id.example', signed.profile, {transport: fakeHost().transport,
-    solver: work => { setTimeout(() => solverAbort.abort(), 0); return hosting.solve({...work, requiredBits: 64}, {signal: solverAbort.signal}); }});
+    solver: work => { setTimeout(() => solverAbort.abort(), 0); return hosting.solve({...work, requiredBits: 64}, {signal: solverAbort.signal, maxBits: 64}); }});
   await reject(() => pending.finally(() => { settled = true; }), 'cancelled');
   check(settled, 'Swift publish task settles after solver cancellation');
 

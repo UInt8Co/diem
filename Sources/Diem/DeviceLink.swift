@@ -151,9 +151,7 @@ public struct DeviceLinkCode: Hashable, Sendable {
   public func matches(_ requestBytes: [UInt8]) -> Bool {
     guard requestBytes.count <= DeviceLinkRequest.maximumBytes else { return false }
     let digest = SHA2.sha256(requestBytes)
-    var difference: UInt8 = 0
-    for index in 0..<32 { difference |= requestDigest.bytes[index] ^ digest[index] }
-    return difference == 0
+    return constantTimeEqual(requestDigest.bytes.span, digest.span)
   }
 }
 
@@ -339,8 +337,12 @@ public enum DeviceLinkResponse {
   ) async throws -> [UInt8] {
     guard code.matches(request.encoding) else { throw DiemError.invalidDeviceLink }
     try accept(try await grant.verify(as: type, for: request, using: backend), grant)
+    var context = DeviceLinkContext(code: code).encoding
+    defer { zeroize(&context) }
+    var grantBytes = grant.encoding
+    defer { zeroize(&grantBytes) }
     let box = try await backend.seal(
-      grant.encoding, to: request.recipient, context: DeviceLinkContext(code: code).encoding)
+      grantBytes, to: request.recipient, context: context)
     let bytes = CBOR.record([
       cborKeyEncapsulatedKey: .bytes(box.encapsulatedKey), cborKeyCiphertext: .bytes(box.ciphertext),
     ]).encoded
@@ -369,8 +371,10 @@ public enum DeviceLinkResponse {
     guard box.encapsulatedKey.first == 4, box.ciphertext.count >= 16 else {
       throw DiemError.invalidDeviceLink
     }
-    var plaintext = try await recipientKey.open(box, context: DeviceLinkContext(code: code).encoding)
-    defer { plaintext = [UInt8](repeating: 0, count: plaintext.count) }
+    var context = DeviceLinkContext(code: code).encoding
+    defer { zeroize(&context) }
+    var plaintext = try await recipientKey.open(box, context: context)
+    defer { zeroize(&plaintext) }
     let grant = try DeviceLinkGrant(encoding: plaintext)
     let profile = try await grant.verify(as: type, for: request, at: time, using: backend)
     try accept(profile, grant)

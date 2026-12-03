@@ -66,7 +66,7 @@ extension ProfileHostingClient {
           guard hosted.contains(item.label), seen.insert(item.label).inserted,
             item.reason == "proof-required"
           else { throw ProfileHostingError.invalidResponse }
-          if let bits = item.requiredBits, !(0...64).contains(bits) {
+          if let bits = item.requiredBits, !(0...Int64(maximumRequiredBits)).contains(bits) {
             throw ProfileHostingError.unsolvable(item.label)
           }
           if item.label == "@", item.requiredBits == nil {
@@ -79,7 +79,8 @@ extension ProfileHostingClient {
         }
         var requirements: [(String, Int64)] = []
         for item in problem.labels {
-          guard let bits = item.requiredBits ?? fallback?.requiredBits(for: item.label).map(Int64.init)
+          guard let bits = item.requiredBits ?? fallback?.requiredBits(for: item.label).map(Int64.init),
+            (0...Int64(maximumRequiredBits)).contains(bits)
           else { throw ProfileHostingError.unsolvable(item.label) }
           requirements.append((item.label, bits))
         }

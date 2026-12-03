@@ -72,7 +72,10 @@ import Testing
     let puzzle = try ProofOfWorkPuzzle(domain: domain, label: "alice",
       identityID: Digest(hashing: []), requiredBits: 64)
     #expect(puzzle.expectedAttempts == 18_446_744_073_709_551_616.0)
-    let task = Task { try await PortableProofOfWorkSolver().solve(puzzle) }
+    await #expect(throws: ProfileHostingError.unsolvable("alice")) {
+      try await PortableProofOfWorkSolver().solve(puzzle)
+    }
+    let task = Task { try await PortableProofOfWorkSolver(maximumRequiredBits: 64).solve(puzzle) }
     task.cancel()
     await #expect(throws: ProfileHostingError.cancelled) { try await task.value }
     #expect(throws: ProfileHostingError.unsolvable("alice")) {

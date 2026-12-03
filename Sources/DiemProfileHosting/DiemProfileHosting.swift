@@ -27,7 +27,7 @@ public actor DiemProfileHosting {
   /// when it shuts down.
   public init(configuration: DiemProfileHostingConfiguration, databasePath: String,
     profileAliases: [String] = [],
-    now: @escaping @Sendable () -> UInt64 = { UInt64(Date().timeIntervalSince1970) }
+    now: @escaping @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970)) }
   ) async throws {
     for alias in profileAliases where !alias.hasPrefix("/") || alias.hasPrefix("/.well-known/diem/hosting") {
       throw ConfigurationError.invalidValue("profile alias \(alias)", "an absolute path outside the hosting API")
@@ -56,21 +56,48 @@ public actor DiemProfileHosting {
   }
 
   func publish(_ bytes: [UInt8], label: String, proof: String?) async throws -> HostingReceipt {
+    let time = now()
+    let profile: ProfileRecord
+    do {
+      profile = try ProfileRecord(encoding: bytes)
+    } catch {
+      throw HostingProblem(.invalidProfile, status: 422,
+        detail: "The profile is malformed, invalid or not currently valid")
+    }
+    guard profile.validity.contains(time),
+      profile.devices.allSatisfy({ $0.validity.contains(time) })
+    else {
+      throw HostingProblem(.invalidProfile, status: 422,
+        detail: "The profile is malformed, invalid or not currently valid")
+    }
+    guard let maxLifetime = UInt64(exactly: configuration.maxProfileLifetime),
+      profile.validity.expiresAt - time <= maxLifetime
+    else {
+      throw HostingProblem(.invalidProfile, status: 422,
+        detail: "The profile expires beyond the host's maximum lifetime")
+    }
+    if let existing = try await database.preflight(profile, label: label, proof: proof,
+      configuration: configuration, now: time) {
+      return existing
+    }
+    try await verify(profile, at: time)
+    return try await database.publish(profile, label: label, proof: proof, configuration: configuration, now: time)
+  }
+
+  private func verify(_ profile: ProfileRecord, at time: UInt64) async throws {
     guard verifications < 8 else {
       throw HostingProblem(.busy, status: 503, detail: "Signature verification is busy")
     }
     verifications += 1
     defer { verifications -= 1 }
-    let profile: ProfileRecord
-    let time = now()
     do {
-      profile = try ProfileRecord(encoding: bytes)
-      try await profile.verify(using: SwiftCryptoBackend(), at: time)
+      try await Task.detached(priority: .userInitiated) {
+        try await profile.verify(using: SwiftCryptoBackend(), at: time)
+      }.value
     } catch {
       throw HostingProblem(.invalidProfile, status: 422,
         detail: "The profile is malformed, invalid or not currently valid")
     }
-    return try await database.publish(profile, label: label, proof: proof, configuration: configuration, now: time)
   }
 
   func name(_ label: String) async throws -> HostingJSON.Name {

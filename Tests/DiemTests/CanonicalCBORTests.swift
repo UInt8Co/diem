@@ -24,6 +24,15 @@ import Testing
     let map = CBOR.map([.text("aa"): .unsigned(1), .unsigned(0): .unsigned(2), .text("b"): .unsigned(3)])
     #expect(map.encoded == [0xa3, 0, 2, 0x61, 0x62, 3, 0x62, 0x61, 0x61, 1])
     #expect(try CBOR(decoding: map.encoded) == map)
+    // RFC 8949 §4.2.1 bytewise lexicographic order: unsigned(256) (0x19 0x01 0x00, 3 bytes)
+    // precedes text("a") (0x61 0x61, 2 bytes), unlike RFC 7049 length-first sorting.
+    let mixed = CBOR.map([.text("a"): .unsigned(1), .unsigned(256): .unsigned(2)])
+    #expect(mixed.encoded == [0xa2, 0x19, 0x01, 0x00, 2, 0x61, 0x61, 1])
+    #expect(try CBOR(decoding: mixed.encoded) == mixed)
+    // Length-first order must be rejected.
+    #expect(throws: DiemError.invalidEncoding) {
+      try CBOR(decoding: [0xa2, 0x61, 0x61, 1, 0x19, 0x01, 0x00, 2])
+    }
     // Out-of-order and duplicate keys.
     #expect(throws: DiemError.invalidEncoding) { try CBOR(decoding: [0xa2, 1, 0, 0, 0]) }
     #expect(throws: DiemError.invalidEncoding) { try CBOR(decoding: [0xa2, 0, 0, 0, 0]) }

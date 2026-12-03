@@ -1,6 +1,11 @@
 import Diem
 
 public struct ProofOfWorkPuzzle: Sendable, Equatable {
+  /// The default client-side difficulty cap: 28 leading zero bits (mean 2^28 SHA-256
+  /// evaluations). Callers may override this up to 64 bits on ``ProfileHostingClient`` or
+  /// ``PortableProofOfWorkSolver``.
+  public static let defaultMaximumRequiredBits = 28
+
   public let domain: DomainName
   public let label: String
   public let identityID: Digest
@@ -58,21 +63,54 @@ public protocol ProofOfWorkSolver: Sendable {
 
 /// A portable fallback using Diem's SHA-256 and eight-byte big-endian counters from zero.
 public struct PortableProofOfWorkSolver: ProofOfWorkSolver {
-  public init() {}
+  /// Maximum `requiredBits` this solver will attempt (clamped to `0...64`).
+  public let maximumRequiredBits: Int
+
+  public init(maximumRequiredBits: Int = ProofOfWorkPuzzle.defaultMaximumRequiredBits) {
+    self.maximumRequiredBits = min(max(maximumRequiredBits, 0), 64)
+  }
 
   public func solve(_ puzzle: ProofOfWorkPuzzle) async throws -> [UInt8] {
+    guard puzzle.requiredBits <= maximumRequiredBits else {
+      throw ProfileHostingError.unsolvable(puzzle.label)
+    }
     var counter: UInt64 = 0
+    var nonceBytes = InlineArray<8, UInt8>(repeating: 0)
+    var candidate = puzzle.input
+    candidate.append(contentsOf: repeatElement(0, count: 8))
+    let prefixCount = puzzle.input.count
     while true {
       if counter % 1024 == 0 {
         try checkHostingCancellation()
         await Task.yield()
         try checkHostingCancellation()
       }
-      let nonce = (0..<8).reversed().map { UInt8(truncatingIfNeeded: counter >> ($0 * 8)) }
-      if puzzle.isSolved(by: nonce) { return nonce }
+      for i in 0..<8 {
+        let byte = UInt8(truncatingIfNeeded: counter >> ((7 - i) * 8))
+        nonceBytes[i] = byte
+        candidate[prefixCount + i] = byte
+      }
+      if puzzle.requiredBits == 0 || Self.leadingZeroBits(SHA2.sha256(candidate)) >= puzzle.requiredBits {
+        let span = nonceBytes.span
+        var result: [UInt8] = []
+        result.reserveCapacity(8)
+        for i in span.indices { result.append(span[i]) }
+        return result
+      }
       guard counter != UInt64.max else { throw ProfileHostingError.unsolvable(puzzle.label) }
       counter += 1
     }
+  }
+
+  private static func leadingZeroBits(_ digest: [UInt8]) -> Int {
+    let span = digest.span
+    var leading = 0
+    for i in span.indices {
+      let byte = span[i]
+      leading += byte.leadingZeroBitCount
+      if byte != 0 { break }
+    }
+    return leading
   }
 }
 

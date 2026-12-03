@@ -52,13 +52,15 @@ public struct DiemProfileHostingConfiguration: Codable, Sendable {
   public let maxClaimsPerIdentity: Int
   public let maxUpdatesPerIdentityPerHour: Int
   public let claimGraceAfterExpiry: Int
+  public let maxProfileLifetime: Int
   public let proofOfWork: ProofOfWork
 
   public init(
     domain: String, database: String = "diem-profile-hosting.sqlite",
     labelPattern: String = "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
     maxClaimsPerIdentity: Int = 3, maxUpdatesPerIdentityPerHour: Int = 12,
-    claimGraceAfterExpiry: Int = 2_592_000, proofOfWork: ProofOfWork = .init()
+    claimGraceAfterExpiry: Int = 2_592_000, maxProfileLifetime: Int = 15_552_000,
+    proofOfWork: ProofOfWork = .init()
   ) throws {
     guard let normalized = DomainName(normalizing: domain), normalized.name == domain,
       domain.contains(".")
@@ -68,6 +70,7 @@ public struct DiemProfileHostingConfiguration: Codable, Sendable {
       throw ConfigurationError.invalidValue("maxUpdatesPerIdentityPerHour", "at least 1")
     }
     guard claimGraceAfterExpiry >= 0 else { throw ConfigurationError.invalidValue("claimGraceAfterExpiry", "not negative") }
+    guard maxProfileLifetime >= 1 else { throw ConfigurationError.invalidValue("maxProfileLifetime", "at least 1") }
     guard !database.isEmpty else { throw ConfigurationError.invalidValue("database", "a path") }
     // The shortest label needs the most work, so it bounds every name.
     guard proofOfWork.baseBits >= 0, proofOfWork.bitsPerShorterCharacter >= 0,
@@ -83,12 +86,13 @@ public struct DiemProfileHostingConfiguration: Codable, Sendable {
     self.maxClaimsPerIdentity = maxClaimsPerIdentity
     self.maxUpdatesPerIdentityPerHour = maxUpdatesPerIdentityPerHour
     self.claimGraceAfterExpiry = claimGraceAfterExpiry
+    self.maxProfileLifetime = maxProfileLifetime
     self.proofOfWork = proofOfWork
   }
 
   public init(from decoder: any Decoder) throws {
     try rejectUnknownKeys(decoder, allowed: ["domain", "database", "labelPattern", "maxClaimsPerIdentity",
-      "maxUpdatesPerIdentityPerHour", "claimGraceAfterExpiry", "proofOfWork"])
+      "maxUpdatesPerIdentityPerHour", "claimGraceAfterExpiry", "maxProfileLifetime", "proofOfWork"])
     let c = try decoder.container(keyedBy: CodingKeys.self)
     try self.init(domain: c.decode(String.self, forKey: .domain),
       database: c.decodeIfPresent(String.self, forKey: .database) ?? "diem-profile-hosting.sqlite",
@@ -96,6 +100,7 @@ public struct DiemProfileHostingConfiguration: Codable, Sendable {
       maxClaimsPerIdentity: c.decodeIfPresent(Int.self, forKey: .maxClaimsPerIdentity) ?? 3,
       maxUpdatesPerIdentityPerHour: c.decodeIfPresent(Int.self, forKey: .maxUpdatesPerIdentityPerHour) ?? 12,
       claimGraceAfterExpiry: c.decodeIfPresent(Int.self, forKey: .claimGraceAfterExpiry) ?? 2_592_000,
+      maxProfileLifetime: c.decodeIfPresent(Int.self, forKey: .maxProfileLifetime) ?? 15_552_000,
       proofOfWork: c.decodeIfPresent(ProofOfWork.self, forKey: .proofOfWork) ?? .init())
   }
 

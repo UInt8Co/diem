@@ -1,6 +1,6 @@
 // Independent fixture codec: production wire formats always come from Swift.
 // Maps decode to plain objects; on encoding, decimal keys are integers and other keys
-// are text (application IDs). Keys sort by encoded length, then bytes.
+// are text (application IDs). Keys sort by encoded bytes (RFC 8949 §4.2.1).
 export class Raw { constructor(bytes) { this.bytes = Array.from(bytes); } }
 
 export function encode(value) {
@@ -24,9 +24,9 @@ export function encode(value) {
   if(Array.isArray(value)) return [...head(4, value.length), ...value.flatMap(encode)];
   const entries = Object.entries(value).map(([key, field]) => [encode(/^\d+$/.test(key) ? BigInt(key) : key), encode(field)]);
   entries.sort(([a], [b]) => {
-    if(a.length !== b.length) return a.length - b.length;
-    const i = a.findIndex((byte, index) => byte !== b[index]);
-    return i < 0 ? 0 : a[i] - b[i];
+    const common = Math.min(a.length, b.length);
+    for(let i = 0; i < common; i++) if(a[i] !== b[i]) return a[i] - b[i];
+    return a.length - b.length;
   });
   return [...head(5, entries.length), ...entries.flat(2)];
 }

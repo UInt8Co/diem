@@ -42,9 +42,9 @@ their `Host` header. `{"domain":"id.example"}` is a complete configuration.
 ### Configuration
 
 ``DiemProfileHostingConfiguration`` decodes the host's own JSON and refuses unknown keys.
-Only `domain` is required; the type lists the limits, label pattern, expiry grace and
-proof-of-work curve with their defaults. A relative `database` path resolves against the
-data directory.
+Only `domain` is required; the type lists the limits, label pattern, expiry grace,
+maximum profile lifetime (`maxProfileLifetime`, 180 days by default) and proof-of-work
+curve with their defaults. A relative `database` path resolves against the data directory.
 
 Every hosted name serves its profile at ``DiemProfileHosting/profilePath``. Applications
 whose readers fetch another well-known path pass it in `profileAliases` (or
@@ -52,8 +52,13 @@ whose readers fetch another well-known path pass it in `profileAliases` (or
 
 ### Claims
 
-A `PUT` of the profile to any hosted name it lists verifies it, claims every listed name
-under the domain and stores it, in one transaction. A request that cannot claim every
+A `PUT` of the profile to any hosted name it lists decodes the profile and runs cheap
+pre-verification checks first: validity windows, `maxProfileLifetime`, host and label
+rules, claim limits, stored revision and generation floors, name conflicts, proof of work
+and hourly update limits. Exact retries of a currently valid stored profile return without
+re-verifying signatures. Otherwise signature verification runs off-actor with bounded
+concurrency, and the host then re-checks everything, claims every listed name under the
+domain and stores the profile in one atomic transaction. A request that cannot claim every
 name stores nothing. Each later revision replaces the identity's set of names, so a name
 it drops is released at once; revisions must increase and device generations must not
 decrease. A stored profile whose bytes this Diem cannot decode, such as one another Diem

@@ -159,7 +159,10 @@ public struct BrowserHostingSolver: ProofOfWorkSolver, @unchecked Sendable {
 @JS public func hostingPublish(domain: String, encoding: [UInt8], via: String?, apex: Bool,
   proofs: [HostingProofInfo], solve: Bool, callbacks: JSObject) async throws(JSException) -> HostingPublishedInfo {
   do {
-    let host = try ProfileHostingClient(domain: DomainName(domain), http: BrowserHostingHTTP(callbacks: callbacks))
+    let maxBits = callbacks.maxBits.number.flatMap(Int.init(exactly:))
+      ?? ProofOfWorkPuzzle.defaultMaximumRequiredBits
+    let host = try ProfileHostingClient(domain: DomainName(domain),
+      http: BrowserHostingHTTP(callbacks: callbacks), maximumRequiredBits: maxBits)
     let profile = try ProfileRecord(encoding: encoding)
     let hosted = host.labels(in: profile)
     // The host checks supplied nonces; checking them here would cost a difficulty request

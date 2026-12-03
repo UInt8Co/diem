@@ -25,7 +25,11 @@ constants. Text keys are ``ApplicationID``s: reverse-DNS names such as
 key that is not a valid ID, is ``DiemError/invalidEncoding``. Required keys and types are
 checked; unknown integer keys and every application field are accepted and retained when
 a record is re-encoded. Applications write their fields in profile content, proofs and
-device-link grants; other records only accept and retain them. ``CBOR/Record`` is the same shape for an application's own records. Tuple
+device-link grants; other records only accept and retain them. Records with outer
+envelopes (``SignedMessage``, ``DeviceCertificate``, ``Profile``, ``Proof``, and
+``SealedIdentitySeed``) expose `checksum`, a SHA-256 ``Digest`` of their authenticated
+fields and signatures that excludes unauthenticated outer envelope extension fields.
+``CBOR/Record`` is the same shape for an application's own records. Tuple
 encodings are not accepted, so identities and stored profiles require fresh state.
 
 This is wire version 5: `Diem/profile` and `Diem/profile-content` are version 5 and
@@ -86,7 +90,9 @@ own identity key.
 
 New keys are post-quantum by default: ML-DSA-65 for signatures and X-Wing for encryption.
 Ed25519, P-256 and X25519 remain for callers that choose them explicitly, such as
-hardware-backed P-256 keys; they are not post-quantum.
+hardware-backed P-256 keys; they are not post-quantum. P-256 ECDSA signatures are
+canonical low-S (`1 <= s <= floor(n / 2)`) on both signing and verification to prevent
+signature malleability.
 
 A ``CryptoBackend`` supplies signatures, verification, encryption and the current time.
 `DiemSwiftCrypto` provides one on Swift Crypto.

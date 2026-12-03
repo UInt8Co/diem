@@ -31,7 +31,7 @@ public struct SwiftCryptoBackend: CryptoBackend {
         return try PrivateKey(
           publicKey: PublicKey(purpose: purpose, algorithm: algorithm, rawRepresentation: Array(key.publicKey.x963Representation)),
           protection: .software, rawRepresentation: Array(key.rawRepresentation)
-        ) { try Array(key.signature(for: $0).rawRepresentation) }
+        ) { try P256Signature.normalize(Array(key.signature(for: $0).rawRepresentation)) }
       case .mlDSA65:
         guard #available(macOS 26, iOS 26, watchOS 26, tvOS 26, visionOS 26, *) else {
           throw DiemError.unsupportedAlgorithm
@@ -55,7 +55,9 @@ public struct SwiftCryptoBackend: CryptoBackend {
         return try Curve25519.Signing.PublicKey(rawRepresentation: key.rawRepresentation)
           .isValidSignature(signature, for: message)
       case .p256:
-        guard let ecdsa = try? P256.Signing.ECDSASignature(rawRepresentation: signature) else {
+        guard P256Signature.isCanonical(signature),
+          let ecdsa = try? P256.Signing.ECDSASignature(rawRepresentation: signature)
+        else {
           return false
         }
         return try P256.Signing.PublicKey(x963Representation: key.rawRepresentation)

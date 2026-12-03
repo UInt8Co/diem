@@ -2,8 +2,15 @@ import {sha256} from '@noble/hashes/sha2.js';
 import {bytes, idBytes} from './bytes.js';
 
 const cap = 262_144;
+const defaultMaxBits = 28;
 const failure = type => ({type});
 const cancelled = () => failure('cancelled');
+function maxBitsOption(maxBits) {
+  if(!Number.isInteger(maxBits) || maxBits < 0 || maxBits > 64) {
+    throw new TypeError('Invalid maxBits');
+  }
+  return maxBits;
+}
 function signalOption(signal) {
   if(signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError('Invalid signal');
 }
@@ -82,11 +89,13 @@ export function fetchTransport({signal, timeout = 15_000} = {}) {
 /** The hosting API over a runtime's BridgeJS exports (`hostingPolicy`, `hostingPlan`,
  * `hostingPublish`, `hostingProfile`). */
 export function hosting(exports) {
-  function callbacks(transport = fetchTransport(), solver) {
+  function callbacks(transport = fetchTransport(), solver, maxBits = defaultMaxBits) {
     if(typeof transport !== 'function' || solver !== undefined && typeof solver !== 'function') {
       throw new TypeError('Invalid hosting callback');
     }
+    const limit = maxBitsOption(maxBits);
     return {
+      maxBits: limit,
       async http(method, url, names, values, body) {
         const response = await transport({method, url, headers: Object.fromEntries(names.map((name, i) => [name, values[i]])), body});
         if(!response || !Number.isInteger(response.status) || response.status < 100 || response.status > 599 ||
@@ -99,6 +108,9 @@ export function hosting(exports) {
         return {status: response.status, names: Object.keys(response.headers), values: Object.values(response.headers), body: responseBody};
       },
       async solve(label, input, requiredBits) {
+        if(!Number.isInteger(requiredBits) || requiredBits < 0 || requiredBits > limit) {
+          throw failure('unsolvable');
+        }
         const nonce = await solver({label, input, requiredBits});
         // Native code verifies the nonce's length and hash before publication.
         try { return bytes(nonce, 'solver nonce', 64); }
@@ -123,12 +135,14 @@ export function hosting(exports) {
       domainName(domain); targetOption(target);
       return exports.hostingProfile(domain, apexTarget(target) ? null : target, apexTarget(target), callbacks(transport));
     },
-    async solve(puzzle, {signal, start = 0, stride = 1, onProgress} = {}) {
+    async solve(puzzle, {signal, start = 0, stride = 1, maxBits = defaultMaxBits, onProgress} = {}) {
       signalOption(signal);
+      const limit = maxBitsOption(maxBits);
       if(!puzzle || !validLabel(puzzle.label) ||
         !Number.isInteger(puzzle.requiredBits) || puzzle.requiredBits < 0 || puzzle.requiredBits > 64 ||
         !Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(stride) || stride <= 0 ||
         onProgress !== undefined && typeof onProgress !== 'function') throw new TypeError('Invalid hosting puzzle');
+      if(puzzle.requiredBits > limit) throw failure('unsolvable');
       const input = bytes(puzzle.input, 'puzzle', 1024);
       const base = sha256.create().update(new Uint8Array(input));
       const nonce = new Uint8Array(8), view = new DataView(nonce.buffer);
@@ -159,15 +173,16 @@ export function hosting(exports) {
         throw failure('unsolvable');
       } finally { base.destroy(); }
     },
-    async publish(domain, profile, {via, proofs = {}, solver, transport} = {}) {
+    async publish(domain, profile, {via, proofs = {}, solver, transport, maxBits = defaultMaxBits} = {}) {
       domainName(domain);
+      const limit = maxBitsOption(maxBits);
       if(via !== undefined) targetOption(via);
       if(!proofs || typeof proofs !== 'object' || Array.isArray(proofs)) throw new TypeError('Invalid proofs');
       const labels = Object.keys(proofs);
       labelList(labels);
       return exports.hostingPublish(domain, bytes(profile, 'profile', cap), apexTarget(via) ? null : via ?? null, apexTarget(via),
         labels.map(label => ({label, nonce: bytes(proofs[label], 'proof', 64)})),
-        solver !== undefined, callbacks(transport, solver));
+        solver !== undefined, callbacks(transport, solver, limit));
     }
   };
 }

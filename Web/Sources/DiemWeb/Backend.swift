@@ -39,12 +39,14 @@ public struct BrowserBackend: CryptoBackend, @unchecked Sendable {
     return try PrivateKey(publicKey: PublicKey(purpose: purpose, algorithm: algorithm,
       rawRepresentation: raw), protection: .nonExportable, rawRepresentation: nil) { message in
       let value = try await JSPromise(crypto.sign!(role, message).object!)!.value
-      return bytes(value)
+      let signature = bytes(value)
+      return algorithm == .p256 ? try P256Signature.normalize(signature) : signature
     }
   }
 
   public func isValidSignature(_ signature: [UInt8], for message: [UInt8], by key: PublicKey) async throws -> Bool {
     guard key.algorithm == .ed25519 || key.algorithm == .p256 else { throw DiemError.unsupportedAlgorithm }
+    if key.algorithm == .p256, !P256Signature.isCanonical(signature) { return false }
     return try await JSPromise(crypto.verify!(
       key.rawRepresentation, message, signature).object!)!.value.boolean!
   }

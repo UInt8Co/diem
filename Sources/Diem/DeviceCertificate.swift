@@ -47,6 +47,10 @@ public struct DeviceCertificate: Hashable, Sendable {
   /// The canonical encoding.
   public var encoding: [UInt8] { signedMessage.encoding }
 
+  /// The SHA-256 digest of ``signedMessage``'s message and signature, excluding
+  /// unauthenticated outer envelope extension fields.
+  public var checksum: Digest { signedMessage.checksum }
+
   static func issue(
     by identityKey: IdentityPrivateKey, for device: DevicePublicKey, generation: UInt64,
     validity: Validity

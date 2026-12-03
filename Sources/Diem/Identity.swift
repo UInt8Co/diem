@@ -53,7 +53,7 @@ extension Identity {
     guard !device.key.hasSameMaterial(as: profile.identityKey.key) else {
       throw DiemError.identityMismatch
     }
-    let keys = profile.devices.map { $0.device }.filter { $0 != device } + [device]
+    let keys = profile.devices.map { $0.device }.filter { !$0.key.hasSameMaterial(as: device.key) } + [device]
     let devices = try await certify(keys, generation: profile.generation)
     return try await publish(devices: devices, fields: profile.record.fields)
   }

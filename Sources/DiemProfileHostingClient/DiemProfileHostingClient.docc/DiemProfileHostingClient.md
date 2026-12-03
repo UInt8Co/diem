@@ -91,8 +91,11 @@ adopt successfully published revisions.
 Supply a ``ProofOfWorkSolver`` for native or parallel hashing when work is expensive.
 ``PortableProofOfWorkSolver`` is a fallback using Diem's SHA-256. It checks cancellation
 and yields every 1,024 attempts, throwing ``ProfileHostingError/cancelled`` when cancelled.
-The client checks each solver result before sending it. Transport and custom solver
-errors propagate unchanged.
+Both ``ProfileHostingClient`` and ``PortableProofOfWorkSolver`` enforce a default client-side
+difficulty cap of ``ProofOfWorkPuzzle/defaultMaximumRequiredBits`` (28 bits, overridable up
+to 64 bits via `maximumRequiredBits`) and fail fast with ``ProfileHostingError/unsolvable(_:)``
+before invoking the solver when a host requests more work. The client checks each solver
+result before sending it. Transport and custom solver errors propagate unchanged.
 
 ### Proof wire contract
 

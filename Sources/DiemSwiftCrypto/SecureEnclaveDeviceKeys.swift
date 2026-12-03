@@ -25,7 +25,7 @@
       try self.init(
         publicKey: PublicKey(purpose: purpose, algorithm: .p256, rawRepresentation: Array(key.publicKey.x963Representation)),
         protection: .hardware, rawRepresentation: nil
-      ) { try Array(key.signature(for: $0).rawRepresentation) }
+      ) { try P256Signature.normalize(Array(key.signature(for: $0).rawRepresentation)) }
     }
   }
 

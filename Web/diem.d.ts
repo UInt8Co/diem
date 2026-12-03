@@ -119,19 +119,21 @@ export interface Hosting {
   profile(domain: string, target: HostingTarget, transport?: HostingTransport): Promise<number[] | null>;
   /** Built-in single-threaded solver (@noble/hashes SHA-256 with a cloned prefix state,
    * 8-byte big-endian counters from `start` stepping by `stride`), yielding to the event
-   * loop between batches. Rejects with type 'cancelled' when `signal` aborts.
+   * loop between batches. Rejects with type 'cancelled' when `signal` aborts, or
+   * 'unsolvable' when `puzzle.requiredBits` exceeds `maxBits` (default 28).
    * Also usable as a HostingSolver: `puzzle => hosting.solve(puzzle)`. */
   solve(puzzle: HostingPuzzle, options?: {signal?: AbortSignal; start?: number;
-    stride?: number; onProgress?: (attempts: number) => void}): Promise<number[]>;
+    stride?: number; maxBits?: number; onProgress?: (attempts: number) => void}): Promise<number[]>;
   /** PUT the exact signed bytes. `via` defaults to the first direct child in signed
    * order, then a listed apex. "@" or {apex: true} selects
    * https://<domain>/.well-known/diem/profile.cbor. A string can also select a formerly
    * held name for release. Proofs map wire labels (including "@") to nonce bytes;
-   * a solver answers one proof-required refusal and retries once.
+   * a solver answers one proof-required refusal and retries once, failing fast with
+   * 'unsolvable' when a host asks for more than `maxBits` (default 28).
    * Retry an unanswered PUT with the same saved bytes. */
   publish(domain: string, profile: Uint8Array | number[], options?: {via?: HostingTarget;
     proofs?: Record<string, number[]>; solver?: HostingSolver;
-    transport?: HostingTransport}): Promise<HostingPublished>;
+    transport?: HostingTransport; maxBits?: number}): Promise<HostingPublished>;
 }
 
 declare const deviceLinkSession: unique symbol;

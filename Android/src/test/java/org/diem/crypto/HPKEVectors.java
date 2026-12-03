@@ -34,5 +34,19 @@ public final class HPKEVectors {
         throw new AssertionError("Transplanted context/key or corrupted box accepted");
       } catch (GeneralSecurityException expected) { }
     }
+    // Explicitly reject off-curve points and out-of-range coordinates (x >= p or y >= p).
+    byte[] offCurve = v[1].clone();
+    offCurve[64] ^= 1;
+    try {
+      P256HPKE.decodePublicKey(offCurve);
+      throw new AssertionError("Off-curve P-256 point accepted");
+    } catch (GeneralSecurityException expected) { }
+    byte[] outOfField = new byte[65];
+    outOfField[0] = 4;
+    Arrays.fill(outOfField, 1, 65, (byte) 0xff);
+    try {
+      P256HPKE.decodePublicKey(outOfField);
+      throw new AssertionError("Out-of-field P-256 point accepted");
+    } catch (GeneralSecurityException expected) { }
   }
 }

@@ -11,18 +11,22 @@ public struct IdentitySeed: Sendable {
   /// The number of words in a phrase.
   public static let wordCount = 24
 
+  private let storage: SecureFixedBytes<32>
+
   /// The 32 bytes of entropy the words encode.
-  public let entropy: [UInt8]
+  public var entropy: [UInt8] { storage.bytes }
 
   /// The identity seed that encodes 32 bytes of `entropy`.
   public init(entropy: [UInt8]) throws(DiemError) {
     guard entropy.count == 32 else { throw .invalidKey }
-    self.entropy = entropy
+    storage = SecureFixedBytes<32>(entropy.span)
   }
 
   /// A new identity seed from the backend's random bytes.
   public static func generate(using backend: some CryptoBackend) throws(DiemError) -> Self {
-    try Self(entropy: backend.randomBytes(count: 32))
+    var raw = backend.randomBytes(count: 32)
+    defer { zeroize(&raw) }
+    return try Self(entropy: raw)
   }
 
   /// Decodes a written phrase. Words are separated by whitespace and matched without regard
@@ -30,7 +34,13 @@ public struct IdentitySeed: Sendable {
   /// ``DiemError/invalidEncoding``.
   public init(phrase: String) throws(DiemError) {
     let list = PaperWords.all()
-    var bytes: [UInt8] = []
+    var bytes = InlineArray<33, UInt8>(repeating: 0)
+    defer {
+      var span = bytes.mutableSpan
+      zeroize(&span)
+      _ = consume span
+    }
+    var byteCount = 0
     var accumulator: UInt32 = 0
     var bits: UInt32 = 0
     var count = 0
@@ -43,24 +53,43 @@ public struct IdentitySeed: Sendable {
       bits += 11
       while bits >= 8 {
         bits -= 8
-        bytes.append(UInt8(truncatingIfNeeded: accumulator >> bits))
+        guard byteCount < 33 else { throw .invalidEncoding }
+        bytes[byteCount] = UInt8(truncatingIfNeeded: accumulator >> bits)
+        byteCount += 1
       }
       accumulator &= (1 << bits) - 1
     }
-    guard count == Self.wordCount, bytes.count == 33 else { throw .invalidEncoding }
-    let entropy = Array(bytes[0..<32])
-    guard SHA2.sha256(entropy)[0] == bytes[32] else { throw .invalidEncoding }
-    self.entropy = entropy
+    guard count == Self.wordCount, byteCount == 33 else { throw .invalidEncoding }
+    var candidate = [UInt8]()
+    candidate.reserveCapacity(32)
+    defer { zeroize(&candidate) }
+    let span = bytes.span
+    for i in 0..<32 { candidate.append(span[i]) }
+    guard SHA2.sha256(candidate)[0] == span[32] else { throw .invalidEncoding }
+    storage = SecureFixedBytes<32>(candidate.span)
   }
 
   /// The 24 lowercase words, in order.
   public var words: [String] {
     let list = PaperWords.all()
+    var rawEntropy = storage.bytes
+    defer { zeroize(&rawEntropy) }
+    var input = InlineArray<33, UInt8>(repeating: 0)
+    defer {
+      var span = input.mutableSpan
+      zeroize(&span)
+      _ = consume span
+    }
+    let entropySpan = rawEntropy.span
+    for i in 0..<32 { input[i] = entropySpan[i] }
+    input[32] = SHA2.sha256(rawEntropy)[0]
     var words: [String] = []
+    words.reserveCapacity(Self.wordCount)
     var accumulator: UInt32 = 0
     var bits: UInt32 = 0
-    for byte in entropy + [SHA2.sha256(entropy)[0]] {
-      accumulator = accumulator << 8 | UInt32(byte)
+    let inputSpan = input.span
+    for i in inputSpan.indices {
+      accumulator = accumulator << 8 | UInt32(inputSpan[i])
       bits += 8
       if bits >= 11 {
         bits -= 11
@@ -82,7 +111,10 @@ public struct IdentitySeed: Sendable {
     case .p256: throw .unsupportedAlgorithm
     }
     // HKDF-SHA256 (RFC 5869) with an empty salt, for one 32-byte block.
-    let pseudorandomKey = Self.hmac(key: [], entropy)
+    var rawEntropy = storage.bytes
+    defer { zeroize(&rawEntropy) }
+    var pseudorandomKey = Self.hmac(key: [], rawEntropy)
+    defer { zeroize(&pseudorandomKey) }
     return Self.hmac(key: pseudorandomKey, Self.derivationInfo(for: algorithm) + [1])
   }
 
@@ -99,8 +131,10 @@ public struct IdentitySeed: Sendable {
   public func identityKey(
     _ algorithm: PublicKey.Algorithm, using backend: some CryptoBackend
   ) async throws -> IdentityPrivateKey {
-    try IdentityPrivateKey(
-      await backend.makePrivateKey(algorithm, for: .identity, restoring: seed(for: algorithm)))
+    var derived = try seed(for: algorithm)
+    defer { zeroize(&derived) }
+    return try IdentityPrivateKey(
+      await backend.makePrivateKey(algorithm, for: .identity, restoring: derived))
   }
 
   /// Derives and checks the identity key against `identity`.
@@ -129,8 +163,28 @@ public struct IdentitySeed: Sendable {
   }
 
   private static func hmac(key: [UInt8], _ message: [UInt8]) -> [UInt8] {
-    let padded = key + [UInt8](repeating: 0, count: 64 - key.count)
-    return SHA2.sha256(padded.map { $0 ^ 0x5c } + SHA2.sha256(padded.map { $0 ^ 0x36 } + message))
+    var padded = InlineArray<64, UInt8>(repeating: 0)
+    defer {
+      var span = padded.mutableSpan
+      zeroize(&span)
+      _ = consume span
+    }
+    let keySpan = key.span
+    for i in keySpan.indices { padded[i] = keySpan[i] }
+    var innerInput: [UInt8] = []
+    innerInput.reserveCapacity(64 + message.count)
+    defer { zeroize(&innerInput) }
+    var outerInput: [UInt8] = []
+    outerInput.reserveCapacity(96)
+    defer { zeroize(&outerInput) }
+    let paddedSpan = padded.span
+    for i in paddedSpan.indices { innerInput.append(paddedSpan[i] ^ 0x36) }
+    innerInput.append(contentsOf: message)
+    var innerHash = SHA2.sha256(innerInput)
+    defer { zeroize(&innerHash) }
+    for i in paddedSpan.indices { outerInput.append(paddedSpan[i] ^ 0x5c) }
+    outerInput.append(contentsOf: innerHash)
+    return SHA2.sha256(outerInput)
   }
 }
 

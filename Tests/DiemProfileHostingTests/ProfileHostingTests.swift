@@ -21,17 +21,18 @@ import Testing
   static let legacy = "/.well-known/example/profile.cbor"
   static let policy = "/.well-known/diem/hosting"
 
-  func config(claims: Int = 3, updates: Int = 12, grace: Int = 100, bits: Int = 0,
-    pattern: String = "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+  func config(claims: Int = 3, updates: Int = 12, grace: Int = 100, maxLifetime: Int = 15_552_000,
+    bits: Int = 0, pattern: String = "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
   ) throws -> DiemProfileHostingConfiguration {
     try .init(domain: "id.example", labelPattern: pattern, maxClaimsPerIdentity: claims,
       maxUpdatesPerIdentityPerHour: updates, claimGraceAfterExpiry: grace,
-      proofOfWork: .init(baseBits: bits, bitsPerShorterCharacter: 0))
+      maxProfileLifetime: maxLifetime, proofOfWork: .init(baseBits: bits, bitsPerShorterCharacter: 0))
   }
 
   func identity(_ names: [String], clock: TestBackend, lifetime: UInt64 = 1000) async throws -> TestIdentity {
     try await TestIdentity(fields(names), identityKey: .generate(.ed25519, using: clock),
-      deviceKey: .generate(.ed25519, using: clock), profileLifetime: lifetime, using: clock)
+      deviceKey: .generate(.ed25519, using: clock), profileLifetime: lifetime,
+      deviceLifetime: max(lifetime, DeviceCertificate.defaultLifetime), using: clock)
   }
 
   func fields(_ labels: [String]) throws -> ProfileFields {
@@ -82,21 +83,35 @@ import Testing
     #expect(defaults.maxClaimsPerIdentity == 3)
     #expect(defaults.maxUpdatesPerIdentityPerHour == 12)
     #expect(defaults.claimGraceAfterExpiry == 2_592_000)
+    #expect(defaults.maxProfileLifetime == 15_552_000)
     #expect(defaults.proofOfWork.requiredBits(label: "a") == 34)
     #expect(defaults.proofOfWork.requiredBits(label: "@") == nil)
     #expect(defaults.databasePath(relativeTo: "/data") == "/data/diem-profile-hosting.sqlite")
     #expect(try DiemProfileHostingConfiguration(domain: "id.example", database: "/elsewhere/db").databasePath(relativeTo: "/data") == "/elsewhere/db")
     let roundTrip = try JSONDecoder().decode(DiemProfileHostingConfiguration.self, from: JSONEncoder().encode(defaults))
     #expect(roundTrip.domain == defaults.domain)
+    #expect(roundTrip.maxProfileLifetime == defaults.maxProfileLifetime)
+    let custom = try JSONDecoder().decode(DiemProfileHostingConfiguration.self,
+      from: Data(#"{"domain":"id.example","maxProfileLifetime":86400}"#.utf8))
+    #expect(custom.maxProfileLifetime == 86400)
+    let customRoundTrip = try JSONDecoder().decode(DiemProfileHostingConfiguration.self,
+      from: JSONEncoder().encode(custom))
+    #expect(customRoundTrip.maxProfileLifetime == 86400)
     for json in [#"{"domain":"localhost"}"#, #"{"domain":"ID.example"}"#,
       #"{"domain":"id.example","extra":1}"#, #"{"domain":"id.example","labelPattern":"["}"#,
       #"{"domain":"id.example","maxClaimsPerIdentity":0}"#, #"{"domain":"id.example","maxUpdatesPerIdentityPerHour":0}"#,
       #"{"domain":"id.example","claimGraceAfterExpiry":-1}"#,
+      #"{"domain":"id.example","maxProfileLifetime":0}"#, #"{"domain":"id.example","maxProfileLifetime":-1}"#,
       #"{"domain":"id.example","proofOfWork":{"extra":1}}"#,
       #"{"domain":"id.example","proofOfWork":{"baseBits":65}}"#,
       #"{"domain":"id.example","proofOfWork":{"bitsPerShorterCharacter":-1}}"#] {
       #expect(throws: (any Error).self) {
         try JSONDecoder().decode(DiemProfileHostingConfiguration.self, from: Data(json.utf8))
+      }
+    }
+    for invalidLifetime in [0, -1] {
+      #expect(throws: ConfigurationError.self) {
+        _ = try DiemProfileHostingConfiguration(domain: "id.example", maxProfileLifetime: invalidLifetime)
       }
     }
     #expect(defaults.overlaps(domain: "example" ) == false)
@@ -406,6 +421,86 @@ import Testing
       #expect(response.status == .serviceUnavailable)
       #expect(try code(response) == "busy")
       #expect(response.headers[.cacheControl] == "no-store")
+    }
+  }
+
+  @Test func maxProfileLifetime() async throws {
+    let clock = TestBackend()
+    let limit: UInt64 = 15_552_000
+    let atLimit = try await identity(["alice"], clock: clock, lifetime: limit)
+    let overLimit = try await identity(["bob"], clock: clock, lifetime: limit + 1)
+    #expect(atLimit.profile.validity.expiresAt - clock.now == limit)
+    #expect(overLimit.profile.validity.expiresAt - clock.now == limit + 1)
+    try await withHost(clock: clock) { (client: any TestClientProtocol) async throws in
+      let policy = try await client.execute(uri: Self.policy, method: .get,
+        headers: [HTTPField.Name("x-test-authority")!: "id.example"])
+      #expect(policy.status == .ok)
+      #expect(String(buffer: policy.body).contains("\"maxProfileLifetime\":15552000"))
+      let rejected = try await put(client, overLimit.profile, host: "bob.id.example")
+      #expect(rejected.status == .unprocessableContent)
+      #expect(try code(rejected) == "invalid-profile")
+      #expect(try await put(client, atLimit.profile).status == .ok)
+    }
+    let db = try await HostingDatabase(path: ":memory:")
+    defer { await db.shutdown() }
+    let c = try config()
+    let refusal = await #expect(throws: HostingProblem.self) {
+      _ = try await db.publish(overLimit.profile, label: "bob", proof: nil, configuration: c, now: clock.now)
+    }
+    #expect(refusal?.code == .invalidProfile)
+    #expect(refusal?.status == 422)
+    let receipt = try await db.publish(atLimit.profile, label: "alice", proof: nil, configuration: c, now: clock.now)
+    #expect(receipt.domains == ["alice.id.example"])
+  }
+
+  @Test func preflightRejectsForgedProfilesBeforeVerification() async throws {
+    let clock = TestBackend()
+    let c = try config(updates: 1, bits: 4)
+    let alice = try await identity(["alice"], clock: clock)
+    let bob = try await identity(["bob"], clock: clock)
+    let challenger = try await identity(["alice"], clock: clock)
+    let aliceRenewal = try await alice.renewing()
+
+    func forge(_ profile: ProfileRecord) throws -> ProfileRecord {
+      var tampered = profile.encoding
+      tampered[tampered.count - 1] ^= 1
+      return try ProfileRecord(encoding: tampered)
+    }
+
+    let forgedAlice = try forge(alice.profile)
+    let forgedAliceRenewal = try forge(aliceRenewal)
+    let forgedBob = try forge(bob.profile)
+    let forgedChallenger = try forge(challenger.profile)
+
+    let aliceProof = try hostingProofHeader(["alice": await solve(c, "alice", alice.id)])
+    let bobProof = try hostingProofHeader(["bob": await solve(c, "bob", bob.id)])
+
+    try await withHost(c, clock: clock) { (client: any TestClientProtocol) async throws in
+      #expect(try await put(client, alice.profile, proof: aliceProof).status == .ok)
+
+      let wrongHost = try await put(client, forgedBob, host: "other.id.example")
+      #expect(wrongHost.status == .unprocessableContent)
+      #expect(try code(wrongHost) == "host-not-listed")
+
+      let taken = try await put(client, forgedChallenger, host: "alice.id.example")
+      #expect(taken.status == .conflict)
+      #expect(try code(taken) == "name-taken")
+
+      let stale = try await put(client, forgedAlice, host: "alice.id.example")
+      #expect(stale.status == .conflict)
+      #expect(try code(stale) == "stale-revision")
+
+      let noProof = try await put(client, forgedBob, host: "bob.id.example")
+      #expect(noProof.status == .forbidden)
+      #expect(try code(noProof) == "proof-required")
+
+      let limited = try await put(client, forgedAliceRenewal, host: "alice.id.example")
+      #expect(limited.status == .tooManyRequests)
+      #expect(try code(limited) == "rate-limited")
+
+      let badSig = try await put(client, forgedBob, host: "bob.id.example", proof: bobProof)
+      #expect(badSig.status == .unprocessableContent)
+      #expect(try code(badSig) == "invalid-profile")
     }
   }
 }

@@ -47,8 +47,10 @@ function decode(input: Uint8Array): Value {
       assert(typeof decodedKey === "string" || typeof decodedKey === "bigint");
       const key = input.slice(start, p);
       if (previous) {
-        let order = previous.length - key.length;
-        for (let j = 0; order === 0 && j < key.length; j++) order = previous[j] - key[j];
+        let order = 0;
+        const common = Math.min(previous.length, key.length);
+        for (let j = 0; order === 0 && j < common; j++) order = previous[j] - key[j];
+        if (order === 0) order = previous.length - key.length;
         assert(order < 0);
       }
       previous = key;
@@ -93,8 +95,22 @@ function signingKey(encodedKey: Uint8Array, purpose: bigint) {
   assert(entry);
   return { ...entry, raw: bytes(key[4]) };
 }
+const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+const P256_HALF_N = P256_N >> 1n;
+function bytesToBigInt(b: Uint8Array): bigint {
+  let n = 0n;
+  for (const byte of b) n = (n << 8n) | BigInt(byte);
+  return n;
+}
+function isCanonicalP256(sig: Uint8Array): boolean {
+  if (sig.length !== 64) return false;
+  const r = bytesToBigInt(sig.subarray(0, 32));
+  const s = bytesToBigInt(sig.subarray(32, 64));
+  return r > 0n && r < P256_N && s > 0n && s <= P256_HALF_N;
+}
 async function verify(encodedKey: Uint8Array, purpose: bigint, message: Uint8Array, signature: Uint8Array) {
   const { format, alg, raw } = signingKey(encodedKey, purpose);
+  if (alg.name === "ECDSA" && !isCanonicalP256(signature)) return false;
   const imported = await crypto.subtle.importKey(format as "raw", new Uint8Array(raw), alg, false, ["verify"]);
   return crypto.subtle.verify(alg, imported, new Uint8Array(signature), new Uint8Array(message));
 }

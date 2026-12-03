@@ -42,13 +42,28 @@ public struct SealedIdentitySeed: Hashable, Sendable {
     ).encoded
   }
 
+  var coreEncoding: [UInt8] {
+    CBOR.record([
+      Self.cborKeyTag: .text("Diem/sealed-identity-seed"), Self.cborKeyVersion: .unsigned(1),
+      Self.cborKeyIdentityKey: .bytes(identityKey.key.encoding),
+      Self.cborKeyRecipient: .bytes(recipient.encoding),
+      Self.cborKeyEncapsulatedKey: .bytes(box.encapsulatedKey),
+      Self.cborKeyCiphertext: .bytes(box.ciphertext),
+    ]).encoded
+  }
+
+  /// The SHA-256 digest of keys 0–5, excluding unauthenticated outer envelope extension
+  /// fields.
+  public var checksum: Digest { Digest(hashing: coreEncoding) }
+
   /// The identity seed, decrypted with the recipient's `key`.
   public func open(with key: EncryptionPrivateKey, using backend: some CryptoBackend) async throws
     -> IdentitySeed
   {
     guard key.publicKey == recipient else { throw DiemError.identityMismatch }
-    let secret = try await key.open(
+    var secret = try await key.open(
       box, context: Self.context(identityKey: identityKey, recipient: recipient))
+    defer { zeroize(&secret) }
     do {
       let seed = try IdentitySeed(entropy: secret)
       _ = try await seed.identityKey(matching: identityKey, using: backend)
@@ -82,8 +97,10 @@ extension IdentitySeed {
   ) async throws -> SealedIdentitySeed {
     _ = try await identityKey(matching: identity, using: backend)
     let context = SealedIdentitySeed.context(identityKey: identity, recipient: recipient)
+    var rawEntropy = entropy
+    defer { zeroize(&rawEntropy) }
     return SealedIdentitySeed(
       identityKey: identity, recipient: recipient,
-      box: try await backend.seal(entropy, to: recipient, context: context))
+      box: try await backend.seal(rawEntropy, to: recipient, context: context))
   }
 }

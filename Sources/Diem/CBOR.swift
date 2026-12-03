@@ -1,7 +1,8 @@
 /// A value in Diem's deterministic CBOR subset.
 ///
 /// Encoding is canonical: shortest-form heads, definite lengths and maps ordered by
-/// encoded key (length first, then bytes). Decoding accepts only that form.
+/// encoded key (bytewise lexicographic order, RFC 8949 §4.2.1). Decoding accepts only
+/// that form.
 public indirect enum CBOR: Hashable, Sendable {
   case unsigned(UInt64)
   /// A negative integer; the associated value is always below zero.
@@ -193,7 +194,9 @@ public indirect enum CBOR: Hashable, Sendable {
       head(4, UInt64(values.count))
       for value in values { value.append(to: &output) }
     case .map(let entries):
-      let sorted = entries.map { ($0.key.encoded, $0.value) }.sorted { Self.precedes($0.0, $1.0) }
+      let sorted = entries.map { ($0.key.encoded, $0.value) }.sorted {
+        Self.precedes($0.0.span, $1.0.span)
+      }
       head(5, UInt64(sorted.count))
       for (key, value) in sorted {
         output += key
@@ -204,8 +207,13 @@ public indirect enum CBOR: Hashable, Sendable {
     }
   }
 
-  private static func precedes(_ a: some Collection<UInt8>, _ b: some Collection<UInt8>) -> Bool {
-    a.count != b.count ? a.count < b.count : a.lexicographicallyPrecedes(b)
+  /// RFC 8949 §4.2.1 bytewise lexicographic order of encoded CBOR map keys.
+  private static func precedes(_ a: Span<UInt8>, _ b: Span<UInt8>) -> Bool {
+    let common = min(a.count, b.count)
+    for i in 0..<common {
+      if a[i] != b[i] { return a[i] < b[i] }
+    }
+    return a.count < b.count
   }
 
   private struct Reader {
@@ -262,12 +270,16 @@ public indirect enum CBOR: Hashable, Sendable {
       case 5:
         guard n <= UInt64(bytes.count - offset) else { throw .invalidEncoding }
         var entries: [CBOR: CBOR] = [:]
-        var previous: ArraySlice<UInt8>?
+        var previous: Range<Int>?
         for _ in 0..<n {
           let start = offset
           let key = try value(depth: depth + 1)
-          let encodedKey = bytes[start..<offset]
-          if let previous, !CBOR.precedes(previous, encodedKey) { throw .invalidEncoding }
+          let encodedKey = start..<offset
+          if let previous,
+            !CBOR.precedes(bytes.span.extracting(previous), bytes.span.extracting(encodedKey))
+          {
+            throw .invalidEncoding
+          }
           previous = encodedKey
           entries[key] = try value(depth: depth + 1)
         }

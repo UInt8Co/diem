@@ -1,4 +1,4 @@
-import Diem
+@testable import Diem
 import DiemTesting
 import Foundation
 import Testing
@@ -152,6 +152,29 @@ import Testing
     let second = try await owner.remove(removedKey.publicKey.id)
     #expect(throws: DiemError.identityMismatch) {
       try ProfileRecord(encoding: mixed(key: first, devices: first, content: second))
+    }
+  }
+
+  @Test func profileRejectsDuplicateDeviceMaterialWithDifferentExtensionFields() async throws {
+    let owner = try await TestIdentity(.data([]), using: backend)
+    let identityKey = try #require(owner.identityKey)
+    let original = owner.deviceKey.publicKey
+    var keyFields = try CBOR(decoding: original.key.encoding).recordValue(requiredKeys: 0..<5)
+    keyFields[100] = .text("duplicate-material")
+    let extended = try DevicePublicKey(PublicKey(encoding: keyFields.value.encoded))
+    #expect(extended != original && extended.id != original.id)
+    let duplicateCert = try await DeviceCertificate.issue(
+      by: identityKey, for: extended, generation: owner.profile.generation,
+      validity: owner.profile.devices[0].validity)
+    let forged = CBOR.map([
+      .unsigned(0): .text("Diem/profile"),
+      .unsigned(1): .unsigned(5),
+      .unsigned(2): .bytes(owner.profile.identityKey.key.encoding),
+      .unsigned(3): .array([.bytes(owner.profile.devices[0].encoding), .bytes(duplicateCert.encoding)]),
+      .unsigned(4): .bytes(owner.profile.signedContent.encoding),
+    ]).encoded
+    #expect(throws: DiemError.invalidEncoding) {
+      try ProfileRecord(encoding: forged)
     }
   }
 

@@ -37,11 +37,25 @@ public struct SignedMessage: Hashable, Sendable {
     ).encoded
   }
 
+  var coreEncoding: [UInt8] {
+    CBOR.record([
+      Self.cborKeyMessage: .bytes(message), Self.cborKeySignature: .bytes(signature),
+    ]).encoded
+  }
+
   /// The SHA-256 digest of ``message``.
   public var digest: Digest { Digest(hashing: message) }
 
-  /// Throws ``DiemError/invalidSignature`` unless `key` signed ``message``.
+  /// The SHA-256 digest of ``message`` and ``signature``, excluding unauthenticated
+  /// outer envelope extension fields.
+  public var checksum: Digest { Digest(hashing: coreEncoding) }
+
+  /// Throws ``DiemError/invalidSignature`` unless `key` signed ``message`` with a canonical
+  /// signature (low-S for P-256).
   public func verify(by key: PublicKey, using backend: some CryptoBackend) async throws {
+    if key.algorithm == .p256, !P256Signature.isCanonical(signature.span) {
+      throw DiemError.invalidSignature
+    }
     guard try await backend.isValidSignature(signature, for: message, by: key) else {
       throw DiemError.invalidSignature
     }

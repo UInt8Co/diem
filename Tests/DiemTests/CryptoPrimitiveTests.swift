@@ -1,4 +1,4 @@
-import Diem
+@testable import Diem
 import DiemSwiftCrypto
 import Testing
 
@@ -91,5 +91,55 @@ import Testing
     let box = try await backend.seal([1, 2, 3], to: key.publicKey, context: [9])
     #expect(try await key.open(box, context: [9]) == [1, 2, 3])
     await #expect(throws: DiemError.decryptionFailed) { try await key.open(box, context: [8]) }
+  }
+
+  @Test func p256SignaturesEnforceCanonicalLowS() async throws {
+    let key = try await backend.makePrivateKey(.p256, for: .device)
+    let message = Array("canonical-p256".utf8)
+    for attempt in 0..<16 {
+      let payload = message + [UInt8(attempt)]
+      let signed = try await SignedMessage(signing: payload, with: key)
+      #expect(P256Signature.isCanonical(signed.signature))
+      try await signed.verify(by: key.publicKey, using: backend)
+
+      let malleable = try P256Signature.negateS(signed.signature)
+      #expect(!P256Signature.isCanonical(malleable))
+      #expect(try await !backend.isValidSignature(malleable, for: payload, by: key.publicKey))
+      await #expect(throws: DiemError.invalidSignature) {
+        try await SignedMessage(message: payload, signature: malleable)
+          .verify(by: key.publicKey, using: backend)
+      }
+      #expect(try P256Signature.normalize(malleable) == signed.signature)
+    }
+
+    // Even a custom PrivateKey closure returning high-S is normalized by PrivateKey.signature(for:).
+    let lowS = try await key.signature(for: message)
+    let highS = try P256Signature.negateS(lowS)
+    let customKey = PrivateKey(publicKey: key.publicKey, protection: .nonExportable, rawRepresentation: nil) { _ in
+      highS
+    }
+    let normalized = try await customKey.signature(for: message)
+    #expect(normalized == lowS && P256Signature.isCanonical(normalized))
+
+    // Boundary checks on r and s: 0, floor(n/2), floor(n/2) + 1, n.
+    let one: [UInt8] = [UInt8](repeating: 0, count: 31) + [1]
+    let zero: [UInt8] = [UInt8](repeating: 0, count: 32)
+    let halfN: [UInt8] = [
+      0x7f, 0xff, 0xff, 0xff, 0x80, 0x00, 0x00, 0x00, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+      0xde, 0x73, 0x7d, 0x56, 0xd3, 0x8b, 0xcf, 0x42, 0x79, 0xdc, 0xe5, 0x61, 0x7e, 0x31, 0x92, 0xa8,
+    ]
+    var halfNPlusOne = halfN
+    halfNPlusOne[31] += 1
+    let orderN: [UInt8] = [
+      0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+      0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51,
+    ]
+    #expect(P256Signature.isCanonical(one + halfN))
+    #expect(!P256Signature.isCanonical(one + halfNPlusOne))
+    #expect(try P256Signature.normalize(one + halfNPlusOne) == one + halfN)
+    for invalid in [zero + one, one + zero, orderN + one, one + orderN, [UInt8](repeating: 1, count: 63)] {
+      #expect(!P256Signature.isCanonical(invalid))
+      #expect(throws: DiemError.invalidSignature) { try P256Signature.normalize(invalid) }
+    }
   }
 }

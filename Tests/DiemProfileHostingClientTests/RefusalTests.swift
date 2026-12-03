@@ -32,7 +32,7 @@ import Testing
       #expect(await solver.puzzles.isEmpty)
       #expect(await http.requests.count == 1)
     }
-    for bits in [-1, 65, Int64.max] {
+    for bits in [-1, Int64(ProofOfWorkPuzzle.defaultMaximumRequiredBits + 1), 40, 64, 65, Int64.max] {
       let response = FakeProfileHost.json(["type": "urn:diem:profile-hosting:proof-required",
         "title": "proof-required", "status": 403, "detail": "Proof",
         "labels": [["label": "alice", "reason": "proof-required", "requiredBits": bits]]],
@@ -44,6 +44,72 @@ import Testing
       }
       #expect(await solver.puzzles.isEmpty)
     }
+  }
+
+  @Test func clientAndSolverEnforceConfigurableDifficultyCap() async throws {
+    let identity = try await identity()
+    let capped = ProfileHostingClient(domain: domain, http: StubHTTP(FakeProfileHost.json([
+      "type": "urn:diem:profile-hosting:proof-required", "title": "proof-required",
+      "status": 403, "detail": "Proof",
+      "labels": [["label": "alice", "reason": "proof-required", "requiredBits": 12]],
+    ], status: 403)), maximumRequiredBits: 11)
+    let solver = RecordingSolver()
+    await #expect(throws: ProfileHostingError.unsolvable("alice")) {
+      try await capped.publish(identity.profile, solver: solver)
+    }
+    #expect(await solver.puzzles.isEmpty)
+
+    // Policy fallback difficulty exceeding maximumRequiredBits also fails fast before solving.
+    actor SequenceHTTP: HostingHTTPClient {
+      var responses: [HostingHTTPResponse]
+      init(_ responses: [HostingHTTPResponse]) { self.responses = responses }
+      func send(_ request: HostingHTTPRequest) -> HostingHTTPResponse { responses.removeFirst() }
+    }
+    let fallbackHTTP = SequenceHTTP([
+      FakeProfileHost.json([
+        "type": "urn:diem:profile-hosting:proof-required", "title": "proof-required",
+        "status": 403, "detail": "Proof",
+        "labels": [["label": "alice", "reason": "proof-required"]],
+      ], status: 403),
+      FakeProfileHost.json([
+        "domain": "id.example", "labelPattern": "[a-z0-9-]+", "maxClaimsPerIdentity": 3,
+        "maxUpdatesPerIdentityPerHour": 12, "claimGraceAfterExpiry": 2_592_000,
+        "proofOfWork": [
+          "algorithm": "sha256-leading-zero-bits-v1", "baseBits": 30,
+          "bitsPerShorterCharacter": 0, "referenceLength": 8,
+        ],
+      ]),
+    ])
+    let fallbackHost = ProfileHostingClient(domain: domain, http: fallbackHTTP)
+    await #expect(throws: ProfileHostingError.unsolvable("alice")) {
+      try await fallbackHost.publish(identity.profile, solver: solver)
+    }
+    #expect(await solver.puzzles.isEmpty)
+
+    // prove(_:identity:solver:) fails fast when any planned name exceeds maximumRequiredBits.
+    let plan = HostingPlan(domain: domain, identityID: identity.id, names: [
+      .init(label: "alice", status: .needsProof(requiredBits: 4)),
+      .init(label: "bob", status: .needsProof(requiredBits: Int64(ProofOfWorkPuzzle.defaultMaximumRequiredBits + 1))),
+    ])
+    await #expect(throws: ProfileHostingError.unsolvable("bob")) {
+      try await ProfileHostingClient(domain: domain, http: FakeProfileHost())
+        .prove(plan, identity: identity.id, solver: solver)
+    }
+    #expect(await solver.puzzles.isEmpty)
+
+    // PortableProofOfWorkSolver enforces its own configurable cap.
+    let hardPuzzle = try ProofOfWorkPuzzle(domain: domain, label: "alice",
+      identityID: identity.id, requiredBits: ProofOfWorkPuzzle.defaultMaximumRequiredBits + 1)
+    await #expect(throws: ProfileHostingError.unsolvable("alice")) {
+      try await PortableProofOfWorkSolver().solve(hardPuzzle)
+    }
+    let smallPuzzle = try ProofOfWorkPuzzle(domain: domain, label: "alice",
+      identityID: identity.id, requiredBits: 4)
+    await #expect(throws: ProfileHostingError.unsolvable("alice")) {
+      try await PortableProofOfWorkSolver(maximumRequiredBits: 3).solve(smallPuzzle)
+    }
+    let solved = try await PortableProofOfWorkSolver(maximumRequiredBits: 4).solve(smallPuzzle)
+    #expect(smallPuzzle.isSolved(by: solved))
   }
 
   @Test func plansAreBoundToDomainAndIdentity() async throws {

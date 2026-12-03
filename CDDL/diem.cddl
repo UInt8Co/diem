@@ -6,8 +6,9 @@
 ; Encoding rules that CDDL cannot express:
 ;
 ; - Every encoding is deterministic CBOR: shortest-form integer and length heads,
-;   definite lengths only, and map keys ordered by their encoded bytes (shorter first,
-;   then bytewise). Decoders reject any other form. See Sources/Diem/CBOR.swift.
+;   definite lengths only, and map keys ordered by their encoded bytes (bytewise
+;   lexicographic order, RFC 8949 §4.2.1). Decoders reject any other form. See
+;   Sources/Diem/CBOR.swift.
 ; - Only unsigned and negative integers, byte strings, UTF-8 text strings, arrays,
 ;   maps, false, true and null occur. Tags, floats, undefined and other simple values
 ;   are invalid.
@@ -112,7 +113,7 @@ signing-key-material = (
   ; Ed25519; 64-byte signatures. Not post-quantum.
   3: 1, 4: bstr .size 32 //
   ; ECDSA P-256 over SHA-256: a SEC1 uncompressed point whose first byte is 0x04;
-  ; 64-byte r‖s signatures. Not post-quantum.
+  ; 64-byte canonical low-S r‖s signatures (1 <= s <= floor(n / 2)). Not post-quantum.
   3: 2, 4: bstr .size 65 //
   ; ML-DSA-65 with an empty context; the post-quantum default.
   3: 5, 4: bstr .size 1952

@@ -32,8 +32,8 @@ public struct PublicKey: Hashable, Sendable {
   public enum Algorithm: UInt64, Hashable, Sendable, CaseIterable {
     /// Ed25519 with a 32-byte public key and 64-byte signatures. Not post-quantum.
     case ed25519 = 1
-    /// ECDSA P-256 over SHA-256, with a 65-byte SEC1 uncompressed key and 64-byte r‖s
-    /// signatures. Not post-quantum.
+    /// ECDSA P-256 over SHA-256, with a 65-byte SEC1 uncompressed key and 64-byte canonical
+    /// low-S `r‖s` signatures (`1 <= s <= floor(n / 2)`). Not post-quantum.
     case p256 = 2
     /// ML-DSA-65 with a 1952-byte public key and an empty context. The post-quantum default.
     case mlDSA65 = 5
@@ -78,9 +78,18 @@ public struct PublicKey: Hashable, Sendable {
   /// The SHA-256 digest of ``encoding``.
   public var id: Digest { Digest(hashing: encoding) }
 
-  /// Whether `other` has the same key material, whatever its purpose.
+  /// The underlying cryptographic key material, independent of purpose or retained
+  /// extension fields.
+  struct Material: Hashable, Sendable {
+    let algorithm: Algorithm
+    let rawRepresentation: [UInt8]
+  }
+
+  var material: Material { Material(algorithm: algorithm, rawRepresentation: rawRepresentation) }
+
+  /// Whether `other` has the same key material, whatever its purpose or extension fields.
   func hasSameMaterial(as other: PublicKey) -> Bool {
-    algorithm == other.algorithm && rawRepresentation == other.rawRepresentation
+    material == other.material
   }
 }
 
@@ -88,8 +97,9 @@ public struct PublicKey: Hashable, Sendable {
 public struct PrivateKey: Sendable {
   public let publicKey: PublicKey
   public let protection: KeyProtection
+  private let rawStorage: SecureBytes?
   /// The exportable secret of a ``KeyProtection/software`` key; `nil` for non-exportable and hardware keys.
-  public let rawRepresentation: [UInt8]?
+  public var rawRepresentation: [UInt8]? { rawStorage?.bytes }
   private let sign: @Sendable ([UInt8]) async throws -> [UInt8]
 
   /// A key whose signatures `sign` produces. Backends create keys with this initializer.
@@ -99,12 +109,15 @@ public struct PrivateKey: Sendable {
   ) {
     self.publicKey = publicKey
     self.protection = protection
-    self.rawRepresentation = protection == .software ? rawRepresentation : nil
+    self.rawStorage = protection == .software ? rawRepresentation.map(SecureBytes.init) : nil
     self.sign = sign
   }
 
-  /// A signature over `message`.
-  public func signature(for message: [UInt8]) async throws -> [UInt8] { try await sign(message) }
+  /// A signature over `message`. P-256 signatures are normalized to canonical low-S form.
+  public func signature(for message: [UInt8]) async throws -> [UInt8] {
+    let raw = try await sign(message)
+    return publicKey.algorithm == .p256 ? try P256Signature.normalize(raw) : raw
+  }
 }
 
 /// A public key that others encrypt to. Its encoding names the encryption purpose, so it is
@@ -169,8 +182,9 @@ public struct EncryptionPublicKey: Hashable, Sendable {
 public struct EncryptionPrivateKey: Sendable {
   public let publicKey: EncryptionPublicKey
   public let protection: KeyProtection
+  private let rawStorage: SecureBytes?
   /// The exportable secret of a ``KeyProtection/software`` key; `nil` for non-exportable and hardware keys.
-  public let rawRepresentation: [UInt8]?
+  public var rawRepresentation: [UInt8]? { rawStorage?.bytes }
   private let openBox: @Sendable (SealedBox, [UInt8]) async throws -> [UInt8]
 
   /// A key whose boxes `open` decrypts. Backends create keys with this initializer.
@@ -180,7 +194,7 @@ public struct EncryptionPrivateKey: Sendable {
   ) {
     self.publicKey = publicKey
     self.protection = protection
-    self.rawRepresentation = rawRepresentation
+    self.rawStorage = protection == .software ? rawRepresentation.map(SecureBytes.init) : nil
     self.openBox = open
   }
 

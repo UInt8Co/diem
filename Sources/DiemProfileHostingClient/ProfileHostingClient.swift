@@ -1,12 +1,23 @@
 import Diem
 
 public struct ProfileHostingClient<HTTP: HostingHTTPClient>: Sendable {
+  /// The default upper bound on proof-of-work difficulty this client will attempt to solve.
+  public static var defaultMaximumRequiredBits: Int { ProofOfWorkPuzzle.defaultMaximumRequiredBits }
+
   public let domain: DomainName
   public let http: HTTP
+  /// Maximum `requiredBits` this client will attempt to solve (clamped to `0...64`).
+  /// Difficulties above this cap fail fast with ``ProfileHostingError/unsolvable(_:)``
+  /// before invoking the solver.
+  public let maximumRequiredBits: Int
 
-  public init(domain: DomainName, http: HTTP) {
+  public init(
+    domain: DomainName, http: HTTP,
+    maximumRequiredBits: Int = ProofOfWorkPuzzle.defaultMaximumRequiredBits
+  ) {
     self.domain = domain
     self.http = http
+    self.maximumRequiredBits = min(max(maximumRequiredBits, 0), 64)
   }
 
   public func policy() async throws -> HostingPolicy {
@@ -96,7 +107,9 @@ public struct ProfileHostingClient<HTTP: HostingHTTPClient>: Sendable {
       case .invalid: throw ProfileHostingError.invalidLabel(name.label)
       case .taken: throw ProfileHostingError.nameTaken(name.label)
       case .needsProof(let bits):
-        guard (0...64).contains(bits) else { throw ProfileHostingError.unsolvable(name.label) }
+        guard (0...Int64(maximumRequiredBits)).contains(bits) else {
+          throw ProfileHostingError.unsolvable(name.label)
+        }
       case .held: break
       }
     }
@@ -119,7 +132,9 @@ public struct ProfileHostingClient<HTTP: HostingHTTPClient>: Sendable {
   func solve(label: String, identity: Digest, bits: Int64, solver: some ProofOfWorkSolver)
     async throws -> [UInt8]
   {
-    guard (0...64).contains(bits) else { throw ProfileHostingError.unsolvable(label) }
+    guard (0...Int64(maximumRequiredBits)).contains(bits) else {
+      throw ProfileHostingError.unsolvable(label)
+    }
     let puzzle = try ProofOfWorkPuzzle(domain: domain, label: label,
       identityID: identity, requiredBits: Int(bits))
     try checkHostingCancellation()

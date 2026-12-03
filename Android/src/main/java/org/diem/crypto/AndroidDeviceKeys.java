@@ -4,6 +4,7 @@ import android.os.Build;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyInfo;
 import android.security.keystore.KeyProperties;
+import java.math.BigInteger;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
@@ -12,6 +13,7 @@ import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.Signature;
 import java.security.spec.ECGenParameterSpec;
+import java.util.Arrays;
 
 /** Separate signing and ECDH aliases generated on their destination device.
  * Requires Android 12/API 31 for PURPOSE_AGREE_KEY. No silent software fallback. */
@@ -102,6 +104,21 @@ public final class AndroidDeviceKeys {
       System.arraycopy(der, p, raw, offset + 32 - count, count); p += count;
     }
     if (p != der.length) throw new GeneralSecurityException("Trailing ECDSA bytes");
+    // Enforce canonical low-S (1 <= r < n, 1 <= s <= n/2) to prevent signature malleability.
+    BigInteger r = new BigInteger(1, Arrays.copyOfRange(raw, 0, 32));
+    BigInteger s = new BigInteger(1, Arrays.copyOfRange(raw, 32, 64));
+    if (r.signum() <= 0 || r.compareTo(P256HPKE.P256_N) >= 0
+        || s.signum() <= 0 || s.compareTo(P256HPKE.P256_N) >= 0) {
+      throw new GeneralSecurityException("ECDSA scalar out of range");
+    }
+    if (s.compareTo(P256HPKE.P256_HALF_N) > 0) {
+      s = P256HPKE.P256_N.subtract(s);
+      byte[] sBytes = s.toByteArray();
+      int start = sBytes.length == 33 && sBytes[0] == 0 ? 1 : 0;
+      int len = sBytes.length - start;
+      Arrays.fill(raw, 32, 64, (byte) 0);
+      System.arraycopy(sBytes, start, raw, 64 - len, len);
+    }
     return raw;
   }
 }

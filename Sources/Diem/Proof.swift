@@ -19,6 +19,9 @@ extension Proof {
 
   /// The canonical encoding.
   public var encoding: [UInt8] { record.signedMessage.encoding }
+  /// The SHA-256 digest of this proof's signed message and signature, excluding
+  /// unauthenticated outer envelope extension fields.
+  public var checksum: Digest { record.signedMessage.checksum }
   public var identityID: Digest { record.identityID }
   public var deviceID: Digest { record.deviceID }
   /// The application whose value the device signed.

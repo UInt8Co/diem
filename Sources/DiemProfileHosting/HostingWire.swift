@@ -26,6 +26,7 @@ enum HostingJSON {
     let maxClaimsPerIdentity: Int
     let maxUpdatesPerIdentityPerHour: Int
     let claimGraceAfterExpiry: Int
+    let maxProfileLifetime: Int
     let proofOfWork: ProofOfWork
 
     init(_ c: DiemProfileHostingConfiguration) {
@@ -34,6 +35,7 @@ enum HostingJSON {
       maxClaimsPerIdentity = c.maxClaimsPerIdentity
       maxUpdatesPerIdentityPerHour = c.maxUpdatesPerIdentityPerHour
       claimGraceAfterExpiry = c.claimGraceAfterExpiry
+      maxProfileLifetime = c.maxProfileLifetime
       proofOfWork = .init(baseBits: c.proofOfWork.baseBits,
         bitsPerShorterCharacter: c.proofOfWork.bitsPerShorterCharacter,
         referenceLength: c.proofOfWork.referenceLength)

@@ -56,6 +56,9 @@ extension Profile {
 
   /// The canonical encoding.
   public var encoding: [UInt8] { record.encoding }
+  /// The SHA-256 digest of this profile's authenticated fields and signatures, excluding
+  /// unauthenticated outer envelope extension fields.
+  public var checksum: Digest { record.checksum }
   /// The identity ID.
   public var id: Digest { record.identityKey.id }
   public var identityKey: IdentityPublicKey { record.identityKey }
@@ -141,7 +144,7 @@ extension Profile {
     else { throw DiemError.invalidEncoding }
     let generation = generation + (removedDevices.isEmpty ? 0 : 1)
     let keys = devices.map { $0.device }.filter {
-      !removedDevices.contains($0.id) && $0 != device.publicKey
+      !removedDevices.contains($0.id) && !$0.key.hasSameMaterial(as: device.publicKey.key)
     } + [device.publicKey]
     guard keys.count <= ProfileRecord.maximumDevices else { throw DiemError.invalidEncoding }
     let now = backend.now
@@ -386,7 +389,7 @@ public struct ProfileRecord: DomainNamedProfile {
     previousDigest = revision == 1 ? nil : try Digest(bytes: previous)
 
     guard (1...Self.maximumDevices).contains(devices.count),
-      Set(devices.map { $0.device }).count == devices.count
+      Set(devices.map { $0.device.key.material }).count == devices.count
     else { throw .invalidEncoding }
     for certificate in devices {
       guard certificate.identityID == identityKey.id, certificate.generation == generation,
@@ -414,6 +417,20 @@ public struct ProfileRecord: DomainNamedProfile {
       ], retaining: extensionFields
     ).encoded
   }
+
+  var coreEncoding: [UInt8] {
+    CBOR.record([
+      Self.cborKeyTag: .text("Diem/profile"), Self.cborKeyVersion: .unsigned(5),
+      Self.cborKeyIdentityKey: .bytes(identityKey.key.encoding),
+      Self.cborKeyDevices: .array(devices.map { .bytes($0.signedMessage.coreEncoding) }),
+      Self.cborKeyContent: .bytes(signedContent.coreEncoding),
+    ]).encoded
+  }
+
+  /// The SHA-256 digest of this profile's authenticated fields and signatures, excluding
+  /// unauthenticated outer envelope extension fields on the profile, its device
+  /// certificates and its signed content.
+  public var checksum: Digest { Digest(hashing: coreEncoding) }
 
   static func sign(
     identityKey: IdentityPublicKey, devices: [DeviceCertificate], by signer: DevicePrivateKey,
