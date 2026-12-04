@@ -152,10 +152,12 @@ xwing-encryption-key-material = ( 3: 6, 4: bstr .size 1216 )
 xwing-encryption-public-key = encryption-public-key-of<xwing-encryption-key-material>
 
 ; Accepted device-link recipient keys: X-Wing (preferred) or P-256 (fallback).
-device-link-recipient-key = encryption-public-key-of<
+device-link-recipient-key = encryption-public-key-of<device-link-recipient-key-material>
+; RFC 8610 allows only types as generic arguments, so the choice of key materials is a group rule.
+device-link-recipient-key-material = (
   xwing-encryption-key-material //
   p256-encryption-key-material
->
+)
 
 ; ---------------------------------------------------------------------------------------
 ; Signed messages — Sources/Diem/SignedMessage.swift
