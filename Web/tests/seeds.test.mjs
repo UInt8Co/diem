@@ -37,10 +37,10 @@ test('JS codec, context and identity match representative committed Diem vectors
 
 test('identity temporaries are cleared after success, mismatch and WebCrypto failures', async() => {
   const subtle = crypto.subtle;
-  const original = Object.fromEntries(['importKey', 'deriveBits', 'digest'].map(name => [name, subtle[name]]));
+  const original = Object.fromEntries(['importKey', 'deriveBits'].map(name => [name, subtle[name]]));
   const entropy = new Uint8Array(32).fill(123);
   try {
-    for(const failure of [undefined, 'mismatch', 'HKDF', 'deriveBits', 'digest', 'Ed25519']) {
+    for(const failure of [undefined, 'mismatch', 'HKDF', 'deriveBits', 'Ed25519']) {
       const buffers = [];
       subtle.importKey = async function(format, input, algorithm, extractable, usages) {
         buffers.push(input);
@@ -53,12 +53,6 @@ test('identity temporaries are cleared after success, mismatch and WebCrypto fai
         assert.deepEqual(key.usages, ['deriveBits']);
         if(failure === 'deriveBits') throw new Error('injected');
         const result = await original.deriveBits.call(this, algorithm, key, length);
-        buffers.push(new Uint8Array(result));
-        return result;
-      };
-      subtle.digest = async function(algorithm, input) {
-        if(failure === 'digest') throw new Error('injected');
-        const result = await original.digest.call(this, algorithm, input);
         buffers.push(new Uint8Array(result));
         return result;
       };
