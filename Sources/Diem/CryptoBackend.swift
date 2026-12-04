@@ -17,6 +17,10 @@ public protocol CryptoBackend: Sendable {
   ) async throws -> PrivateKey
 
   /// Whether `signature` is `key`'s signature over `message`.
+  ///
+  /// ``SignedMessage/verify(by:using:policy:)`` passes only canonical low-S P-256
+  /// signatures, normalizing a stored record's high-S signature first, so a backend may
+  /// refuse high-S P-256 signatures as Diem's own backends do.
   func isValidSignature(_ signature: [UInt8], for message: [UInt8], by key: PublicKey)
     async throws -> Bool
 

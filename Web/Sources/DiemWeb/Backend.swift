@@ -44,6 +44,8 @@ public struct BrowserBackend: CryptoBackend, @unchecked Sendable {
     }
   }
 
+  /// Strict for P-256: Diem passes only low-S signatures, normalizing a stored record's
+  /// high-S signature first.
   public func isValidSignature(_ signature: [UInt8], for message: [UInt8], by key: PublicKey) async throws -> Bool {
     guard key.algorithm == .ed25519 || key.algorithm == .p256 else { throw DiemError.unsupportedAlgorithm }
     if key.algorithm == .p256, !P256Signature.isCanonical(signature) { return false }

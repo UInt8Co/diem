@@ -66,6 +66,8 @@ public struct DeviceCertificate: Hashable, Sendable {
     return try Self(await SignedMessage(signing: message, with: identityKey.key))
   }
 
+  /// Verifies the certificate as a stored record (``SignaturePolicy/stored``): profiles
+  /// carry certificates signed before Diem enforced low-S P-256 signatures.
   func verify(identityKey: IdentityPublicKey, at time: UInt64, using backend: some CryptoBackend)
     async throws
   {
@@ -73,6 +75,6 @@ public struct DeviceCertificate: Hashable, Sendable {
       throw DiemError.identityMismatch
     }
     try validity.require(at: time, maximumLifetime: Self.maximumLifetime)
-    try await signedMessage.verify(by: identityKey.key, using: backend)
+    try await signedMessage.verify(by: identityKey.key, using: backend, policy: .stored)
   }
 }

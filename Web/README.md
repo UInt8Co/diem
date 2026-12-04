@@ -38,7 +38,11 @@ the key length. Operations call only the callbacks they need.
 
 `verifyProfile(encoding, now, crypto)` verifies a stored public profile without domain
 binding or private keys; only `crypto.verify` is required. Diem validates the record,
-every device certificate and the content signature at the profile's `notBefore`. The
+every device certificate and the content signature at the profile's `notBefore`. Diem
+signs P-256 low-S, but profiles are stored records, some signed before it enforced that,
+so their P-256 signatures may be high-S: Diem accepts them exactly as stored and passes
+`crypto.verify` the equivalent low-S signature, so a strict verifier keeps working.
+Fresh signatures such as proofs must be low-S. The
 result has `id` (lowercase hex), `generation`, `revision`, `notBefore`, `expiresAt`,
 `lapsed`, ordered `domains`, the `signer` device ID, `devices` (`{id, key, notBefore,
 expiresAt}`, `key` being Diem's encoding) and `applications`: every application field

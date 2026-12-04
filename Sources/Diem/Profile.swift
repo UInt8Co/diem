@@ -83,13 +83,17 @@ extension Profile {
 
   /// Verifies every certificate and the content signature, and that all are valid at
   /// `time` (the backend's current time by default).
+  ///
+  /// A profile is a stored record, so its signatures verify under
+  /// ``SignaturePolicy/stored``: high-S P-256 signatures from before Diem enforced low-S
+  /// keep verifying exactly as stored.
   public func verify(using backend: some CryptoBackend, at time: UInt64? = nil) async throws {
     let time = time ?? backend.now
     for certificate in record.devices {
       try await certificate.verify(identityKey: record.identityKey, at: time, using: backend)
     }
     try record.validity.require(at: time, maximumLifetime: ProfileRecord.maximumLifetime)
-    try await record.signedContent.verify(by: record.signer.key, using: backend)
+    try await record.signedContent.verify(by: record.signer.key, using: backend, policy: .stored)
   }
 
   /// The first revision of a new identity publishing `content`, signed by its only

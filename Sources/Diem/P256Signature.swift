@@ -2,7 +2,8 @@
 ///
 /// A canonical raw P-256 signature is 64 bytes (`r ‖ s`, big-endian) with
 /// `1 <= r < n` and `1 <= s <= floor(n / 2)`, preventing ECDSA `(r, s)` / `(r, n - s)`
-/// signature malleability.
+/// signature malleability. Diem signs only canonical signatures; which forms a verifier
+/// accepts depends on the record's ``SignaturePolicy``.
 public enum P256Signature {
   /// NIST P-256 curve order `n` in big-endian 64-bit limbs.
   private static let order: InlineArray<4, UInt64> = [

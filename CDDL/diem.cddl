@@ -113,7 +113,8 @@ signing-key-material = (
   ; Ed25519; 64-byte signatures. Not post-quantum.
   3: 1, 4: bstr .size 32 //
   ; ECDSA P-256 over SHA-256: a SEC1 uncompressed point whose first byte is 0x04;
-  ; 64-byte canonical low-S r‖s signatures (1 <= s <= floor(n / 2)). Not post-quantum.
+  ; 64-byte r‖s signatures, signed canonical low-S (1 <= s <= floor(n / 2)); see
+  ; `signed-message` for the records that also verify high-S. Not post-quantum.
   3: 2, 4: bstr .size 65 //
   ; ML-DSA-65 with an empty context; the post-quantum default.
   3: 5, 4: bstr .size 1952
@@ -162,6 +163,11 @@ device-link-recipient-key = encryption-public-key-of<
 
 ; A message and a signature over its exact bytes. The record carries no key; the record
 ; holding it names the signer.
+;
+; Signers write canonical low-S P-256 signatures. Verifiers accept a high-S P-256
+; signature (1 <= s < n) only in a stored record: a device certificate or profile content,
+; which may predate low-S enforcement and verify exactly as stored, never normalized.
+; A proof is a fresh signature and must be low-S.
 signed-message = signed-message-of<any>
 
 signed-message-of<message> = {
@@ -176,7 +182,8 @@ signed-message-of<message> = {
 ; Device certificates — Sources/Diem/DeviceCertificate.swift
 ; ---------------------------------------------------------------------------------------
 
-; The identity key's signed statement that a device key acts for it.
+; The identity key's signed statement that a device key acts for it. A stored record: a
+; P-256 signature may be high-S.
 device-certificate = signed-message-of<device-certificate-message>
 
 device-certificate-message = {
@@ -200,7 +207,8 @@ device-certificate-message = {
 
 ; An identity's public statement: its key, its certified devices, and content signed by
 ; one of them. Profile hosts serve these bytes; apex publication uses
-; https://<domain>/.well-known/diem/profile.cbor.
+; https://<domain>/.well-known/diem/profile.cbor. A stored record: the content's P-256
+; signature may be high-S.
 profile = profile-of<profile-content>
 
 profile-of<content> = {
@@ -252,7 +260,8 @@ profile-fields = {
 ; ---------------------------------------------------------------------------------------
 
 ; A device's signed statement of exactly one application's value on behalf of an
-; identity, verified against the identity's profile.
+; identity, verified against the identity's profile. A fresh signature: a P-256 signature
+; must be low-S.
 proof = signed-message-of<proof-message>
 
 proof-message = {

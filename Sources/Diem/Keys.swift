@@ -32,8 +32,9 @@ public struct PublicKey: Hashable, Sendable {
   public enum Algorithm: UInt64, Hashable, Sendable, CaseIterable {
     /// Ed25519 with a 32-byte public key and 64-byte signatures. Not post-quantum.
     case ed25519 = 1
-    /// ECDSA P-256 over SHA-256, with a 65-byte SEC1 uncompressed key and 64-byte canonical
-    /// low-S `r‖s` signatures (`1 <= s <= floor(n / 2)`). Not post-quantum.
+    /// ECDSA P-256 over SHA-256, with a 65-byte SEC1 uncompressed key and 64-byte `r‖s`
+    /// signatures. Diem signs canonical low-S (`1 <= s <= floor(n / 2)`); stored records
+    /// also verify high-S (see ``SignaturePolicy``). Not post-quantum.
     case p256 = 2
     /// ML-DSA-65 with a 1952-byte public key and an empty context. The post-quantum default.
     case mlDSA65 = 5

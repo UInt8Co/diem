@@ -50,16 +50,49 @@ public struct SignedMessage: Hashable, Sendable {
   /// outer envelope extension fields.
   public var checksum: Digest { Digest(hashing: coreEncoding) }
 
-  /// Throws ``DiemError/invalidSignature`` unless `key` signed ``message`` with a canonical
-  /// signature (low-S for P-256).
-  public func verify(by key: PublicKey, using backend: some CryptoBackend) async throws {
-    if key.algorithm == .p256, !P256Signature.isCanonical(signature.span) {
-      throw DiemError.invalidSignature
+  /// Throws ``DiemError/invalidSignature`` unless `key` signed ``message``.
+  ///
+  /// `policy` says whether the signature is fresh or a stored record's; see
+  /// ``SignaturePolicy``. The default, ``SignaturePolicy/fresh``, requires a canonical
+  /// low-S P-256 signature. ``SignaturePolicy/stored`` also accepts the high-S form, which
+  /// the backend checks as its low-S equivalent; ``signature`` itself is never changed.
+  public func verify(
+    by key: PublicKey, using backend: some CryptoBackend, policy: SignaturePolicy = .fresh
+  ) async throws {
+    var signature = signature
+    if key.algorithm == .p256 {
+      switch policy {
+      case .fresh:
+        guard P256Signature.isCanonical(signature.span) else { throw DiemError.invalidSignature }
+      case .stored:
+        signature = try P256Signature.normalize(signature)
+      }
     }
     guard try await backend.isValidSignature(signature, for: message, by: key) else {
       throw DiemError.invalidSignature
     }
   }
+}
+
+/// Which P-256 signature forms a verifier accepts, chosen by how the signed record is used.
+///
+/// Diem signs canonical low-S P-256 signatures (`1 <= s <= floor(n / 2)`) everywhere.
+/// Before it enforced that, P-256 signers (WebCrypto, the Secure Enclave and other
+/// platform keys) produced either `(r, s)` or its equally valid twin `(r, n - s)`, and
+/// records signed then are still stored and served. A record that is stored and verified
+/// again later must keep verifying exactly as stored, so it accepts both forms; a
+/// signature made for immediate verification has no such history and must be low-S.
+/// Ed25519 and ML-DSA-65 signatures are verified the same way under either policy.
+public enum SignaturePolicy: Hashable, Sendable {
+  /// A one-shot signature checked when it is made, such as a proof answering a challenge:
+  /// P-256 signatures must be canonical low-S.
+  case fresh
+  /// A published or stored record verified again later, such as profile content or a
+  /// device certificate: P-256 signatures may also be high-S, as records signed before
+  /// Diem enforced low-S are. Anyone can therefore turn such a record into a verifying
+  /// twin with a different ``SignedMessage/checksum``; its ``SignedMessage/digest`` is
+  /// unchanged.
+  case stored
 }
 
 /// A period from ``notBefore`` until, but excluding, ``expiresAt``, in Unix seconds.

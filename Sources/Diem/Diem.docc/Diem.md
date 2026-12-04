@@ -90,9 +90,25 @@ own identity key.
 
 New keys are post-quantum by default: ML-DSA-65 for signatures and X-Wing for encryption.
 Ed25519, P-256 and X25519 remain for callers that choose them explicitly, such as
-hardware-backed P-256 keys; they are not post-quantum. P-256 ECDSA signatures are
-canonical low-S (`1 <= s <= floor(n / 2)`) on both signing and verification to prevent
-signature malleability.
+hardware-backed P-256 keys; they are not post-quantum.
+
+Diem signs P-256 ECDSA signatures canonical low-S (`1 <= s <= floor(n / 2)`), which
+removes the `(r, s)` / `(r, n - s)` malleability. Before it did, P-256 signers such as
+WebCrypto and the Secure Enclave produced either form, and records signed then are still
+stored and served. Verification therefore takes a ``SignaturePolicy``:
+
+- ``SignaturePolicy/stored`` for records that are published or stored and verified again
+  later — profile content and device certificates, so every ``Profile`` verification,
+  including a device-link grant's profile. A high-S P-256 signature verifies exactly as
+  stored; the record is never normalized or re-encoded. Such a record's `checksum` is
+  therefore not unique to its signed content: anyone can produce its verifying twin.
+- ``SignaturePolicy/fresh`` for signatures made for immediate verification: every
+  ``Proof``, and so every challenge an application answers with one. A P-256 signature
+  must be low-S.
+
+`SignedMessage.verify(by:using:policy:)` is strict unless the caller names
+``SignaturePolicy/stored``. Either way the backend receives only low-S P-256 signatures,
+so a ``CryptoBackend`` may refuse high-S ones.
 
 A ``CryptoBackend`` supplies signatures, verification, encryption and the current time.
 `DiemSwiftCrypto` provides one on Swift Crypto.
@@ -216,6 +232,8 @@ the verified profile and the grant, and runs before any seed is opened.
 - ``PublicKey``
 - ``PrivateKey``
 - ``SignedMessage``
+- ``SignaturePolicy``
+- ``P256Signature``
 - ``EncryptionPublicKey``
 - ``EncryptionPrivateKey``
 - ``SealedBox``

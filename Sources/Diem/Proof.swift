@@ -30,13 +30,16 @@ extension Proof {
   public var value: CBOR { record.value }
 
   /// Verifies `profile`, then that its identity and one of its devices signed this proof.
+  ///
+  /// The profile is a stored record (``SignaturePolicy/stored``); the proof is a fresh
+  /// signature (``SignaturePolicy/fresh``), so a P-256 proof must be canonical low-S.
   public func verify(
     against profile: some Profile, using backend: some CryptoBackend, at time: UInt64? = nil
   ) async throws {
     try await profile.verify(using: backend, at: time)
     guard record.identityID == profile.id else { throw DiemError.identityMismatch }
     guard let device = profile.device(record.deviceID) else { throw DiemError.deviceNotListed }
-    try await record.signedMessage.verify(by: device.key, using: backend)
+    try await record.signedMessage.verify(by: device.key, using: backend, policy: .fresh)
   }
 }
 

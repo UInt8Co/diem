@@ -68,6 +68,8 @@ export async function identityPublicKey(secret) {
   } finally { key.fill(0); }
 }
 
+// Strict for P-256: Diem passes only low-S signatures, normalizing a stored record's
+// high-S signature first.
 export async function verify(key, message, signature) {
   const sig = bytes(signature);
   if(key.length !== 32 && !isCanonicalP256Signature(sig)) return false;
