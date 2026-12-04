@@ -1,5 +1,5 @@
 import {decode} from './cbor.js';
-import {signProfile, verify} from './signers.js';
+import {normalizeP256, signProfile, verify} from './signers.js';
 
 const equal = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
@@ -73,7 +73,8 @@ export async function exerciseSeeds({diem, check, rejects, base, absent, engine,
   const persisted = await storedCustody(entropy, device, check, {engine, realm});
   const message = new Uint8Array([1, 2, 3]);
   const signature = new Uint8Array(await crypto.subtle.sign({name: 'ECDSA', hash: 'SHA-256'}, persisted.privateKey, message));
-  check(signature.length === 64 && await verify(device.publicKey, message, signature), 'Custodied P-256 key signs fixed-width r||s');
+  // Raw WebCrypto signatures are high-S half the time; Diem's signers normalize them.
+  check(signature.length === 64 && await verify(device.publicKey, message, normalizeP256(signature)), 'Custodied P-256 key signs fixed-width r||s');
   // Recovery: the restored seed signs for the same identity with a fresh device.
   const created = await signProfile({identity, devices: [device], domains: ['seed.example'], notBefore: base.now});
   const next = await diem.deviceKeys.generate();

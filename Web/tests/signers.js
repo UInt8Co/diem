@@ -12,7 +12,7 @@ const isZero32 = (b, o) => { let a = 0; for(let i = 0; i < 32; i++) a |= b[o + i
 const compare32 = (b, o, t) => { for(let i = 0; i < 32; i++) if(b[o + i] !== t[i]) return b[o + i] - t[i]; return 0; };
 const isLowSP256 = s => s.length === 64 && !isZero32(s, 0) && compare32(s, 0, P256_N) < 0 &&
   !isZero32(s, 32) && compare32(s, 32, P256_HALF_N) <= 0;
-const normalizeP256 = raw => {
+export const normalizeP256 = raw => {
   const s = new Uint8Array(raw);
   if(s.length === 64 && compare32(s, 32, P256_HALF_N) > 0) {
     let borrow = 0;
