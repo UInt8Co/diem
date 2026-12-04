@@ -1,2 +1,8 @@
 allowBuilds:
   'esbuild@0.27.4': true
+# @noble/post-quantum 0.7.0 asks for @noble/curves and @noble/hashes ~2.3.0, which would
+# install and bundle a second copy beside our 2.4.0 (about 24 KB in the link worker). The
+# 2.3 -> 2.4 change is a minor release by the same author, so one 2.4.0 serves both.
+overrides:
+  '@noble/curves': 2.4.0
+  '@noble/hashes': 2.4.0
