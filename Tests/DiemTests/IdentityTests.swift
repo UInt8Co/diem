@@ -218,7 +218,12 @@ import Testing
 
   @Test func committedVectorsDecodeAndVerify() async throws {
     struct Fixture: Decodable {
-      struct Vector: Decodable { let profile, proof, identityID: String }
+      struct Vector: Decodable {
+        /// P-256 only: the same records signed high-S, as before Diem enforced low-S.
+        struct HighS: Decodable { let profile, proof: String }
+        let profile, proof, identityID: String
+        let highS: HighS?
+      }
       let now: UInt64
       let application: String
       let vectors: [Vector]
@@ -244,6 +249,17 @@ import Testing
       try await proof.verify(against: profile, using: backend, at: fixture.now)
       #expect(proof.application.name == fixture.application)
       #expect(profile.fields.applications.keys.map(\.name) == [fixture.application])
+      guard let highS = vector.highS else { continue }
+      // The stored profile verifies exactly as stored; the fresh proof is refused.
+      let stored = try ProfileRecord(encoding: bytes(highS.profile))
+      try await stored.verify(using: backend, at: fixture.now)
+      #expect(stored.encoding == bytes(highS.profile) && stored.digest == profile.digest)
+      try await proof.verify(against: stored, using: backend, at: fixture.now)
+      await #expect(throws: DiemError.invalidSignature) {
+        try await ProofRecord(encoding: bytes(highS.proof))
+          .verify(against: profile, using: backend, at: fixture.now)
+      }
     }
+    #expect(fixture.vectors.contains { $0.highS != nil })
   }
 }

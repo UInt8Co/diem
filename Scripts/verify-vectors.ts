@@ -108,16 +108,25 @@ function isCanonicalP256(sig: Uint8Array): boolean {
   const s = bytesToBigInt(sig.subarray(32, 64));
   return r > 0n && r < P256_N && s > 0n && s <= P256_HALF_N;
 }
-async function verify(encodedKey: Uint8Array, purpose: bigint, message: Uint8Array, signature: Uint8Array) {
+// Diem signs P-256 low-S. Fresh signatures (proofs) must be low-S; stored records (device
+// certificates, profile content) may predate that and also verify high-S, exactly as stored.
+type Policy = "fresh" | "stored";
+function isAcceptedP256(sig: Uint8Array, policy: Policy): boolean {
+  if (sig.length !== 64) return false;
+  const r = bytesToBigInt(sig.subarray(0, 32));
+  const s = bytesToBigInt(sig.subarray(32, 64));
+  return r > 0n && r < P256_N && s > 0n && s <= (policy === "fresh" ? P256_HALF_N : P256_N - 1n);
+}
+async function verify(encodedKey: Uint8Array, purpose: bigint, message: Uint8Array, signature: Uint8Array, policy: Policy) {
   const { format, alg, raw } = signingKey(encodedKey, purpose);
-  if (alg.name === "ECDSA" && !isCanonicalP256(signature)) return false;
+  if (alg.name === "ECDSA" && !isAcceptedP256(signature, policy)) return false;
   const imported = await crypto.subtle.importKey(format as "raw", new Uint8Array(raw), alg, false, ["verify"]);
   return crypto.subtle.verify(alg, imported, new Uint8Array(signature), new Uint8Array(message));
 }
-async function verifySigned(encodedKey: Uint8Array, purpose: bigint, message: Uint8Array, signature: Uint8Array) {
-  assert(await verify(encodedKey, purpose, message, signature));
+async function verifySigned(encodedKey: Uint8Array, purpose: bigint, message: Uint8Array, signature: Uint8Array, policy: Policy) {
+  assert(await verify(encodedKey, purpose, message, signature, policy));
   const tampered = message.slice(); tampered[tampered.length - 1] ^= 1;
-  assert(!await verify(encodedKey, purpose, tampered, signature));
+  assert(!await verify(encodedKey, purpose, tampered, signature, policy));
 }
 
 const fixture = JSON.parse(await Deno.readTextFile(new URL("../Tests/Vectors/diem-v5.json", import.meta.url)));
@@ -134,13 +143,13 @@ for (const v of fixture.vectors) {
   assertThrows(() => signingKey(deviceKey, 1n));
 
   const certificate = hex(v.certificateMessage);
-  await verifySigned(identityKey, 1n, certificate, hex(v.certificateSignature));
+  await verifySigned(identityKey, 1n, certificate, hex(v.certificateSignature), "stored");
   const c = tagged(certificate, "Diem/device", 7);
   assert(equal(bytes(c[2]), identityID) && c[3] === 1n && equal(bytes(c[4]), deviceKey));
 
   const content = hex(v.contentMessage);
-  await verifySigned(deviceKey, 2n, content, hex(v.contentSignature));
-  assert(!await verify(identityKey, 1n, content, hex(v.contentSignature)));
+  await verifySigned(deviceKey, 2n, content, hex(v.contentSignature), "stored");
+  assert(!await verify(identityKey, 1n, content, hex(v.contentSignature), "stored"));
   const p = tagged(content, "Diem/profile-content", 10, 5n);
   assert(equal(bytes(p[2]), identityID) && p[3] === 1n && equal(bytes(p[4]), deviceID) && p[5] === 1n);
   // Integer keys are Diem's (9 holds the domains); the application's field is under its ID.
@@ -151,12 +160,34 @@ for (const v of fixture.vectors) {
   assert(equal(bytes(profile[2]), identityKey));
 
   const proof = hex(v.proofMessage);
-  await verifySigned(deviceKey, 2n, proof, hex(v.proofSignature));
+  await verifySigned(deviceKey, 2n, proof, hex(v.proofSignature), "fresh");
   const q = tagged(proof, "Diem/proof", 4, 4n);
   assert(equal(bytes(q[2]), identityID) && equal(bytes(q[3]), deviceID));
   // Exactly one application's value.
   assert(q.applications.size === 1);
   assert(equal(bytes(q.applications.get(fixture.application)!), new TextEncoder().encode("cross-language proof")));
+
+  // P-256 only: the same records signed high-S, as before Diem enforced low-S.
+  assert((v.highS !== undefined) === (v.algorithm === 2));
+  if (v.highS) {
+    const signatures = [hex(v.highS.certificateSignature), hex(v.highS.contentSignature), hex(v.highS.proofSignature)];
+    assert(signatures.every(sig => !isCanonicalP256(sig)));
+    // The stored profile is the vector's profile with only its signatures replaced.
+    const stored = tagged(hex(v.highS.profile), "Diem/profile", 5, 5n);
+    assert(equal(bytes(stored[2]), identityKey) && Array.isArray(stored[3]) && stored[3].length === 1);
+    const storedCertificate = record(decode(bytes(stored[3][0])), 2);
+    const storedContent = record(decode(bytes(stored[4])), 2);
+    assert(equal(bytes(storedCertificate[0]), certificate) && equal(bytes(storedCertificate[1]), signatures[0]));
+    assert(equal(bytes(storedContent[0]), content) && equal(bytes(storedContent[1]), signatures[1]));
+    await verifySigned(identityKey, 1n, certificate, signatures[0], "stored");
+    await verifySigned(deviceKey, 2n, content, signatures[1], "stored");
+    assert(!await verify(identityKey, 1n, certificate, signatures[0], "fresh"));
+    // The high-S proof is a fresh signature and is refused.
+    const highSProof = record(decode(hex(v.highS.proof)), 2);
+    assert(equal(bytes(highSProof[0]), proof) && equal(bytes(highSProof[1]), signatures[2]));
+    assert(!await verify(deviceKey, 2n, proof, signatures[2], "fresh"));
+    assert(await verify(deviceKey, 2n, proof, signatures[2], "stored"));
+  }
 }
 for (const malformed of ["a200010002", "1800", "0000", "9fff"]) {
   assertThrows(() => decode(hex(malformed)));
@@ -201,7 +232,7 @@ for (const v of seeds.vectors) {
       const key = await crypto.subtle.importKey("raw-seed" as "raw", seed, { name: "ML-DSA-65" }, false, ["sign"]);
       const message = new TextEncoder().encode("identity seed");
       await verifySigned(identityKey, 1n, message,
-        new Uint8Array(await crypto.subtle.sign({ name: "ML-DSA-65" }, key, message)));
+        new Uint8Array(await crypto.subtle.sign({ name: "ML-DSA-65" }, key, message)), "fresh");
     }
   }
 }

@@ -26,6 +26,24 @@ extension [UInt8] {
   var hex: String { map { String(format: "%02x", $0) }.joined() }
 }
 
+/// The high-S twin `(r, n - s)` of a canonical P-256 signature, as P-256 signers produced
+/// before Diem enforced low-S.
+func highS(_ signed: SignedMessage) -> SignedMessage {
+  let order: [UInt8] = [
+    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51,
+  ]
+  var signature = signed.signature
+  var borrow = 0
+  for i in (0..<32).reversed() {
+    let difference = Int(order[i]) - Int(signature[32 + i]) - borrow
+    signature[32 + i] = UInt8(truncatingIfNeeded: difference)
+    borrow = difference < 0 ? 1 : 0
+  }
+  precondition(!P256Signature.isCanonical(signature))
+  return SignedMessage(message: signed.message, signature: signature)
+}
+
 let backend = FixedTime(now: 1_800_000_000)
 if CommandLine.arguments.contains("--identity-seed") {
   let url = URL(fileURLWithPath: "Tests/Vectors/identity-seed.json")
@@ -77,7 +95,7 @@ if CommandLine.arguments.contains("--identity-seed") {
       identityKey: identityKey, deviceKey: deviceKey, using: backend)
     let profile = identity.profile
     let proof = try await identity.prove(.bytes(Array("cross-language proof".utf8)), for: application)
-    vectors.append([
+    var vector: [String: Any] = [
       "algorithm": algorithm.rawValue,
       "identityKey": profile.identityKey.key.encoding.hex,
       "identityID": profile.id.bytes.hex,
@@ -91,7 +109,27 @@ if CommandLine.arguments.contains("--identity-seed") {
       "proofMessage": proof.signedMessage.message.hex,
       "proofSignature": proof.signedMessage.signature.hex,
       "proof": proof.encoding.hex,
-    ])
+    ]
+    if algorithm == .p256 {
+      // The same records with high-S signatures: the stored profile verifies as stored, the
+      // fresh proof is refused.
+      let certificate = highS(profile.devices[0].signedMessage)
+      let content = highS(profile.signedContent)
+      let highSProof = highS(proof.signedMessage)
+      vector["highS"] = [
+        "certificateSignature": certificate.signature.hex,
+        "contentSignature": content.signature.hex,
+        "profile": CBOR.record([
+          ProfileRecord.cborKeyTag: .text("Diem/profile"), ProfileRecord.cborKeyVersion: .unsigned(5),
+          ProfileRecord.cborKeyIdentityKey: .bytes(profile.identityKey.key.encoding),
+          ProfileRecord.cborKeyDevices: .array([.bytes(certificate.encoding)]),
+          ProfileRecord.cborKeyContent: .bytes(content.encoding),
+        ]).encoded.hex,
+        "proofSignature": highSProof.signature.hex,
+        "proof": highSProof.encoding.hex,
+      ]
+    }
+    vectors.append(vector)
   }
   let json = try JSONSerialization.data(
     withJSONObject: ["protocol": "Diem/v5", "now": backend.now, "application": application.name,

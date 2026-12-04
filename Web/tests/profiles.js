@@ -23,7 +23,15 @@ export async function exerciseProfiles({diem, check, rejects, alice, base}) {
       equal(info.devices[0].key, fromHex(vector.deviceKey)), `Vector ${vector.algorithm} domains and devices`);
     check(Object.keys(info.applications).join() === fixture.application &&
       equal(info.applications[fixture.application], encode(utf8('cross-language profile'))), `Vector ${vector.algorithm} raw application value`);
+    if(vector.highS) {
+      // Signed high-S, as before Diem enforced low-S: the stored profile verifies as stored,
+      // even through a verifier that refuses high-S.
+      const stored = await diem.verifyProfile(fromHex(vector.highS.profile), fixture.now, verifier);
+      check(stored.id === info.id && stored.signer === info.signer && stored.revision === info.revision,
+        `Vector ${vector.algorithm} high-S stored profile`);
+    }
   }
+  check(fixture.vectors.some(vector => vector.highS), 'High-S stored profile vector');
 
   // Independently signed profiles: several applications, a P-256 signer and lapse boundaries.
   const second = await diem.deviceKeys.generate();
