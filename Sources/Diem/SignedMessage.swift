@@ -63,7 +63,7 @@ public struct SignedMessage: Hashable, Sendable {
     if key.algorithm == .p256 {
       switch policy {
       case .fresh:
-        guard P256Signature.isCanonical(signature.span) else { throw DiemError.invalidSignature }
+        guard P256Signature.isCanonical(signature) else { throw DiemError.invalidSignature }
       case .stored:
         signature = try P256Signature.normalize(signature)
       }

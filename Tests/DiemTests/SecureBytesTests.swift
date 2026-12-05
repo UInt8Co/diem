@@ -5,28 +5,18 @@ import Testing
   @Test func zeroizeOverwritesArrayBufferInPlace() {
     var secret: [UInt8] = Array(1...64)
     let rawAddress = secret.withUnsafeBytes { $0.baseAddress! }
-    var span = secret.mutableSpan
     var sameBuffer = false
-    span.withUnsafeMutableBytes { buf in
-      sameBuffer = (UnsafeRawPointer(buf.baseAddress!) == rawAddress)
+    secret.withMutableSpan { span in
+      span.withUnsafeMutableBytes { buf in
+        sameBuffer = (UnsafeRawPointer(buf.baseAddress!) == rawAddress)
+      }
+      zeroize(&span)
     }
-    zeroize(&span)
-    _ = consume span
     #expect(sameBuffer)
     #expect(secret.allSatisfy { $0 == 0 })
 
     zeroize(&secret)
     #expect(secret.isEmpty)
-  }
-
-  @Test func secureFixedBytesCopiesAndScrubsOnDeinit() {
-    let source: [UInt8] = Array(0..<32)
-    let fixed = SecureFixedBytes<32>(source.span)
-    #expect(fixed.bytes == source)
-    fixed.withSpan { span in
-      #expect(span.count == 32)
-      #expect(span[0] == 0 && span[31] == 31)
-    }
   }
 
   @Test func secureBytesDoesNotAliasCallerBuffer() {
@@ -37,6 +27,10 @@ import Testing
     var exported = secure.bytes
     exported[1] = 88
     #expect(secure.bytes == [10, 20, 30, 40])
+    secure.withSpan { span in
+      #expect(span.count == 4)
+      #expect(span[0] == 10 && span[3] == 40)
+    }
   }
 
   @Test func encryptionPrivateKeyGatesSoftwareRawRepresentation() throws {

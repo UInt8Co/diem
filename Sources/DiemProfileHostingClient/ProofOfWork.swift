@@ -75,7 +75,6 @@ public struct PortableProofOfWorkSolver: ProofOfWorkSolver {
       throw ProfileHostingError.unsolvable(puzzle.label)
     }
     var counter: UInt64 = 0
-    var nonceBytes = InlineArray<8, UInt8>(repeating: 0)
     var candidate = puzzle.input
     candidate.append(contentsOf: repeatElement(0, count: 8))
     let prefixCount = puzzle.input.count
@@ -86,16 +85,10 @@ public struct PortableProofOfWorkSolver: ProofOfWorkSolver {
         try checkHostingCancellation()
       }
       for i in 0..<8 {
-        let byte = UInt8(truncatingIfNeeded: counter >> ((7 - i) * 8))
-        nonceBytes[i] = byte
-        candidate[prefixCount + i] = byte
+        candidate[prefixCount + i] = UInt8(truncatingIfNeeded: counter >> ((7 - i) * 8))
       }
       if puzzle.requiredBits == 0 || Self.leadingZeroBits(SHA2.sha256(candidate)) >= puzzle.requiredBits {
-        let span = nonceBytes.span
-        var result: [UInt8] = []
-        result.reserveCapacity(8)
-        for i in span.indices { result.append(span[i]) }
-        return result
+        return Array(candidate[prefixCount...])
       }
       guard counter != UInt64.max else { throw ProfileHostingError.unsolvable(puzzle.label) }
       counter += 1
@@ -103,10 +96,8 @@ public struct PortableProofOfWorkSolver: ProofOfWorkSolver {
   }
 
   private static func leadingZeroBits(_ digest: [UInt8]) -> Int {
-    let span = digest.span
     var leading = 0
-    for i in span.indices {
-      let byte = span[i]
+    for byte in digest {
       leading += byte.leadingZeroBitCount
       if byte != 0 { break }
     }

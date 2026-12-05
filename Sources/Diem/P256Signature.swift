@@ -6,7 +6,7 @@
 /// accepts depends on the record's ``SignaturePolicy``.
 public enum P256Signature {
   /// NIST P-256 curve order `n` in big-endian 64-bit limbs.
-  private static let order: InlineArray<4, UInt64> = [
+  private static let order: [UInt64] = [
     0xFFFF_FFFF_0000_0000,
     0xFFFF_FFFF_FFFF_FFFF,
     0xBCE6_FAAD_A717_9E84,
@@ -14,7 +14,7 @@ public enum P256Signature {
   ]
 
   /// `floor(n / 2)` in big-endian 64-bit limbs.
-  private static let halfOrder: InlineArray<4, UInt64> = [
+  private static let halfOrder: [UInt64] = [
     0x7FFF_FFFF_8000_0000,
     0x7FFF_FFFF_FFFF_FFFF,
     0xDE73_7D56_D38B_CF42,
@@ -32,7 +32,7 @@ public enum P256Signature {
 
   /// Whether `signature` is a 64-byte canonical low-S P-256 signature.
   public static func isCanonical(_ signature: [UInt8]) -> Bool {
-    isCanonical(signature.span)
+    signature.withSpan { isCanonical($0) }
   }
 
   /// Normalizes a 64-byte raw P-256 signature to canonical low-S form in place.
@@ -58,9 +58,7 @@ public enum P256Signature {
   /// `1 <= r < n` and `1 <= s < n`.
   public static func normalize(_ signature: [UInt8]) throws(DiemError) -> [UInt8] {
     var copy = signature
-    var span = copy.mutableSpan
-    try normalize(&span)
-    _ = consume span
+    try copy.withMutableSpan { span throws(DiemError) in try normalize(&span) }
     return copy
   }
 
@@ -69,19 +67,19 @@ public enum P256Signature {
   static func negateS(_ signature: [UInt8]) throws(DiemError) -> [UInt8] {
     guard signature.count == 64 else { throw .invalidSignature }
     var copy = signature
-    var span = copy.mutableSpan
-    let r = loadScalar(span.span, offset: 0)
-    let s = loadScalar(span.span, offset: 32)
-    guard !isZero(r), isLessThan(r, order), !isZero(s), isLessThan(s, order) else {
-      throw .invalidSignature
+    try copy.withMutableSpan { span throws(DiemError) in
+      let r = loadScalar(span.span, offset: 0)
+      let s = loadScalar(span.span, offset: 32)
+      guard !isZero(r), isLessThan(r, order), !isZero(s), isLessThan(s, order) else {
+        throw .invalidSignature
+      }
+      storeScalar(subtract(order, s), into: &span, offset: 32)
     }
-    storeScalar(subtract(order, s), into: &span, offset: 32)
-    _ = consume span
     return copy
   }
 
-  private static func loadScalar(_ span: Span<UInt8>, offset: Int) -> InlineArray<4, UInt64> {
-    var limbs = InlineArray<4, UInt64>(repeating: 0)
+  private static func loadScalar(_ span: Span<UInt8>, offset: Int) -> [UInt64] {
+    var limbs = [UInt64](repeating: 0, count: 4)
     for limb in 0..<4 {
       let base = offset + limb * 8
       var value: UInt64 = 0
@@ -94,7 +92,7 @@ public enum P256Signature {
   }
 
   private static func storeScalar(
-    _ value: InlineArray<4, UInt64>, into span: inout MutableSpan<UInt8>, offset: Int
+    _ value: [UInt64], into span: inout MutableSpan<UInt8>, offset: Int
   ) {
     for limb in 0..<4 {
       let word = value[limb]
@@ -105,25 +103,23 @@ public enum P256Signature {
     }
   }
 
-  private static func isZero(_ a: InlineArray<4, UInt64>) -> Bool {
+  private static func isZero(_ a: [UInt64]) -> Bool {
     (a[0] | a[1] | a[2] | a[3]) == 0
   }
 
-  private static func isLessThan(_ a: InlineArray<4, UInt64>, _ b: InlineArray<4, UInt64>) -> Bool {
+  private static func isLessThan(_ a: [UInt64], _ b: [UInt64]) -> Bool {
     for i in 0..<4 {
       if a[i] != b[i] { return a[i] < b[i] }
     }
     return false
   }
 
-  private static func isGreaterThan(_ a: InlineArray<4, UInt64>, _ b: InlineArray<4, UInt64>) -> Bool {
+  private static func isGreaterThan(_ a: [UInt64], _ b: [UInt64]) -> Bool {
     isLessThan(b, a)
   }
 
-  private static func subtract(
-    _ a: InlineArray<4, UInt64>, _ b: InlineArray<4, UInt64>
-  ) -> InlineArray<4, UInt64> {
-    var result = InlineArray<4, UInt64>(repeating: 0)
+  private static func subtract(_ a: [UInt64], _ b: [UInt64]) -> [UInt64] {
+    var result = [UInt64](repeating: 0, count: 4)
     var borrow: UInt64 = 0
     for i in (0..<4).reversed() {
       let (diff1, overflow1) = a[i].subtractingReportingOverflow(b[i])

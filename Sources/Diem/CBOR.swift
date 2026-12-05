@@ -194,8 +194,9 @@ public indirect enum CBOR: Hashable, Sendable {
       head(4, UInt64(values.count))
       for value in values { value.append(to: &output) }
     case .map(let entries):
+      // RFC 8949 §4.2.1: keys sort bytewise lexicographically by their encodings.
       let sorted = entries.map { ($0.key.encoded, $0.value) }.sorted {
-        Self.precedes($0.0.span, $1.0.span)
+        $0.0.lexicographicallyPrecedes($1.0)
       }
       head(5, UInt64(sorted.count))
       for (key, value) in sorted {
@@ -208,14 +209,6 @@ public indirect enum CBOR: Hashable, Sendable {
   }
 
   /// RFC 8949 §4.2.1 bytewise lexicographic order of encoded CBOR map keys.
-  private static func precedes(_ a: Span<UInt8>, _ b: Span<UInt8>) -> Bool {
-    let common = min(a.count, b.count)
-    for i in 0..<common {
-      if a[i] != b[i] { return a[i] < b[i] }
-    }
-    return a.count < b.count
-  }
-
   private struct Reader {
     let bytes: [UInt8]
     var offset = 0
@@ -275,9 +268,7 @@ public indirect enum CBOR: Hashable, Sendable {
           let start = offset
           let key = try value(depth: depth + 1)
           let encodedKey = start..<offset
-          if let previous,
-            !CBOR.precedes(bytes.span.extracting(previous), bytes.span.extracting(encodedKey))
-          {
+          if let previous, !bytes[previous].lexicographicallyPrecedes(bytes[encodedKey]) {
             throw .invalidEncoding
           }
           previous = encodedKey

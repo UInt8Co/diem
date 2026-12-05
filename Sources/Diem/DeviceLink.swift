@@ -177,7 +177,7 @@ public struct DeviceLinkCode: Hashable, Sendable {
   public func matches(_ requestBytes: [UInt8]) -> Bool {
     guard requestBytes.count <= DeviceLinkRequest.maximumBytes else { return false }
     let digest = SHA2.sha256(requestBytes)
-    return constantTimeEqual(requestDigest.bytes.span, digest.span)
+    return constantTimeEqual(requestDigest.bytes, digest)
   }
 }
 
