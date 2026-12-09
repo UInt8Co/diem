@@ -16,6 +16,7 @@ import NIOCore
 public struct ProfileHostingMiddleware<Context: RequestContext>: RouterMiddleware {
   private static var policyPath: String { "/.well-known/diem/hosting" }
   private static var namesPrefix: String { "/.well-known/diem/hosting/names/" }
+  private static var successionPath: String { "/.well-known/diem/hosting/succession" }
   private let hosting: DiemProfileHosting
   private let domain: String
 
@@ -63,6 +64,22 @@ public struct ProfileHostingMiddleware<Context: RequestContext>: RouterMiddlewar
       guard request.method == .get, !name.isEmpty, !name.contains("/") else { return Response(status: .notFound) }
       return try HostingJSON.response(await hosting.name(String(name)))
     }
+    if path == Self.successionPath {
+      // Transfers go to a child name the predecessor holds; the apex answers none.
+      guard let label else { return Response(status: .notFound) }
+      switch request.method {
+      case .put:
+        let receipt = try await hosting.transfer(try await Self.body(request), label: label,
+          proof: request.headers[HTTPField.Name("Diem-Hosting-Proof")!])
+        return try HostingResponses.published(identity: receipt.identity, revision: receipt.revision,
+          domains: receipt.domains)
+      case .options:
+        return Response(status: .noContent, headers: [.accessControlAllowMethods: "PUT",
+          .accessControlAllowHeaders: "Content-Type, Diem-Hosting-Proof", .accessControlMaxAge: "600"])
+      default:
+        return Response(status: .notFound)
+      }
+    }
     guard let label, hosting.profilePaths.contains(path) else { return Response(status: .notFound) }
     switch request.method {
     case .get:
@@ -72,11 +89,7 @@ public struct ProfileHostingMiddleware<Context: RequestContext>: RouterMiddlewar
     case .head:
       return Response(status: try await hosting.hasProfile(label: label) ? .ok : .notFound)
     case .put:
-      // Raw CBOR regardless of Content-Type.
-      let bytes: ByteBuffer
-      do { bytes = try await request.body.collect(upTo: CBOR.maximumBytes) }
-      catch { throw HostingProblem(.tooLarge, status: 413, detail: "The request exceeds the CBOR byte limit") }
-      let receipt = try await hosting.publish(Array(bytes.readableBytesView), label: label,
+      let receipt = try await hosting.publish(try await Self.body(request), label: label,
         proof: request.headers[HTTPField.Name("Diem-Hosting-Proof")!])
       return try HostingResponses.published(identity: receipt.identity, revision: receipt.revision,
         domains: receipt.domains)
@@ -86,6 +99,12 @@ public struct ProfileHostingMiddleware<Context: RequestContext>: RouterMiddlewar
     default:
       return Response(status: .notFound)
     }
+  }
+
+  /// The request body as raw CBOR regardless of Content-Type, bound by `CBOR.maximumBytes`.
+  private static func body(_ request: Request) async throws -> [UInt8] {
+    do { return Array(try await request.body.collect(upTo: CBOR.maximumBytes).readableBytesView) }
+    catch { throw HostingProblem(.tooLarge, status: 413, detail: "The request exceeds the CBOR byte limit") }
   }
 }
 #endif

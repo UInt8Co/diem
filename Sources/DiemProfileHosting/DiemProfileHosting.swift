@@ -18,7 +18,7 @@ public actor DiemProfileHosting {
   public nonisolated let configuration: DiemProfileHostingConfiguration
   /// ``profilePath`` followed by the aliases given at initialization.
   public nonisolated let profilePaths: [String]
-  private let database: HostingDatabase
+  let database: HostingDatabase
   private let now: @Sendable () -> UInt64
   private var verifications = 0
 
@@ -64,27 +64,57 @@ public actor DiemProfileHosting {
       throw HostingProblem(.invalidProfile, status: 422,
         detail: "The profile is malformed, invalid or not currently valid")
     }
+    try checkTimes(profile, at: time)
+    if let existing = try await database.preflight(profile, label: label, proof: proof,
+      configuration: configuration, now: time) {
+      return existing
+    }
+    try await verify(at: time, as: invalidProfile) { backend in
+      try await profile.verify(using: backend, at: time)
+    }
+    return try await database.publish(profile, label: label, proof: proof, configuration: configuration, now: time)
+  }
+
+  /// Publishes the successor's profile and moves the predecessor's names at this host to it.
+  func transfer(_ bytes: [UInt8], label: String, proof: String?) async throws -> HostingReceipt {
+    let time = now()
+    let body: HostingSuccession
+    do { body = try HostingSuccession(encoding: bytes) } catch { throw HostingResponses.invalidSuccession }
+    guard !body.succession.successor.key.algorithm.isLegacy else { throw HostingResponses.invalidSuccession }
+    try checkTimes(body.profile, at: time)
+    if let existing = try await database.preflightTransfer(body, label: label, proof: proof,
+      configuration: configuration, now: time) {
+      return existing
+    }
+    try await verify(at: time, as: HostingResponses.invalidSuccession) { backend in
+      try await body.succession.verify(using: backend)
+    }
+    try await verify(at: time, as: invalidProfile) { backend in
+      try await body.profile.verify(using: backend, at: time)
+    }
+    return try await database.transfer(body, label: label, proof: proof, configuration: configuration, now: time)
+  }
+
+  private var invalidProfile: HostingProblem {
+    HostingProblem(.invalidProfile, status: 422, detail: "The profile is malformed, invalid or not currently valid")
+  }
+
+  private func checkTimes(_ profile: ProfileRecord, at time: UInt64) throws {
     guard profile.validity.contains(time),
       profile.devices.allSatisfy({ $0.validity.contains(time) })
-    else {
-      throw HostingProblem(.invalidProfile, status: 422,
-        detail: "The profile is malformed, invalid or not currently valid")
-    }
+    else { throw invalidProfile }
     guard let maxLifetime = UInt64(exactly: configuration.maxProfileLifetime),
       profile.validity.expiresAt - time <= maxLifetime
     else {
       throw HostingProblem(.invalidProfile, status: 422,
         detail: "The profile expires beyond the host's maximum lifetime")
     }
-    if let existing = try await database.preflight(profile, label: label, proof: proof,
-      configuration: configuration, now: time) {
-      return existing
-    }
-    try await verify(profile, at: time)
-    return try await database.publish(profile, label: label, proof: proof, configuration: configuration, now: time)
   }
 
-  private func verify(_ profile: ProfileRecord, at time: UInt64) async throws {
+  /// Runs `check` off the actor, at most 8 at once; any failure becomes `problem`.
+  private func verify(at time: UInt64, as problem: HostingProblem,
+    _ check: @escaping @Sendable (SwiftCryptoBackend) async throws -> Void
+  ) async throws {
     guard verifications < 8 else {
       throw HostingProblem(.busy, status: 503, detail: "Signature verification is busy")
     }
@@ -92,11 +122,10 @@ public actor DiemProfileHosting {
     defer { verifications -= 1 }
     do {
       try await Task.detached(priority: .userInitiated) {
-        try await profile.verify(using: SwiftCryptoBackend(), at: time)
+        try await check(SwiftCryptoBackend())
       }.value
     } catch {
-      throw HostingProblem(.invalidProfile, status: 422,
-        detail: "The profile is malformed, invalid or not currently valid")
+      throw problem
     }
   }
 

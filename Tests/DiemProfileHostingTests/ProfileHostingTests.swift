@@ -39,7 +39,7 @@ import Testing
     .init(domains: try labels.map { try DomainName($0.contains(".") ? $0 : $0 + ".id.example") })
   }
 
-  func withHost(_ configuration: DiemProfileHostingConfiguration? = nil, clock: TestBackend = .init(),
+  func withHost(_ configuration: DiemProfileHostingConfiguration? = nil, clock: TestBackend = .init(now: legacyFixtureTime),
     path: String = ":memory:",
     _ body: @Sendable (any TestClientProtocol) async throws -> Void
   ) async throws {
@@ -147,7 +147,7 @@ import Testing
   }
 
   @Test func severalClaimsAndAliases() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     let alice = try await identity(["alice", "bob", "external.example"], clock: clock)
     try await withHost(clock: clock) { (client: any TestClientProtocol) async throws in
       let response = try await put(client, alice.profile, contentType: "text/plain")
@@ -173,7 +173,7 @@ import Testing
   }
 
   @Test func conflictsAndConcurrentRace() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     let alice = try await identity(["alice"], clock: clock)
     let bob = try await identity(["alice"], clock: clock)
     try await withHost(clock: clock) { (client: any TestClientProtocol) async throws in
@@ -189,7 +189,7 @@ import Testing
   }
 
   @Test func limitsAndNoOp() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     let alice = try await identity(["alice"], clock: clock)
     let revision2 = try await alice.updating(fields(["alice", "bob"]))
     let tooMany = try await alice.updating(fields(["alice", "bob", "charlie"]))
@@ -207,7 +207,7 @@ import Testing
   }
 
   @Test func revisionsAndReleaseAllFloor() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     var alice = try await identity(["alice", "bob"], clock: clock)
     let first = alice.profile
     let release = try await alice.update(fields([]))
@@ -224,7 +224,7 @@ import Testing
   }
 
   @Test func generationCannotRollBack() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     var alice = try await identity(["alice"], clock: clock)
     let extra = try await DevicePrivateKey.restored(.ed25519, using: clock)
     try await alice.add(extra.publicKey)
@@ -239,7 +239,7 @@ import Testing
   }
 
   @Test func labelAndHostValidation() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     let alice = try await identity(["alice"], clock: clock)
     let deeper = try await identity(["alice", "a.b.id.example"], clock: clock)
     let invalid = try await identity(["alice", "bad-name"], clock: clock)
@@ -263,7 +263,7 @@ import Testing
   }
 
   @Test func proofRequiredHeldNamesAndDroppedNames() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     var alice = try await identity(["alice", "bob"], clock: clock)
     let first = alice.profile
     let dropped = try await alice.update(fields(["alice"]))
@@ -292,7 +292,7 @@ import Testing
   }
 
   @Test func expiryGraceAndPersistence() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     let alice = try await identity(["alice"], clock: clock, lifetime: 10)
     let db = FileManager.default.temporaryDirectory.appendingPathComponent("hosting-test-\(UUID()).sqlite").path
     defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: db + suffix) } }
@@ -322,7 +322,7 @@ import Testing
   }
 
   @Test func routingPolicyNamesAndCORS() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     let alice = try await identity(["alice"], clock: clock)
     try await withHost(clock: clock) { (client: any TestClientProtocol) async throws in
       #expect(try await client.execute(uri: "/oauth", method: .get, headers: [HTTPField.Name("x-test-authority")!: "dc.example"]).status == .accepted)
@@ -355,7 +355,7 @@ import Testing
     }
   }
   @Test func rollingRateWindowAndAtomicConflicts() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     let alice = try await identity(["alice"], clock: clock, lifetime: 7200)
     let bob = try await identity(["bob", "carol"], clock: clock, lifetime: 7200)
     let expanded = try await alice.updating(fields(["alice", "bob", "carol"]))
@@ -378,7 +378,7 @@ import Testing
   }
 
   @Test func sameRevisionDifferentContentAndUnauthorizedRelease() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     let alice = try await identity(["alice"], clock: clock)
     let first = try await alice.updating(fields(["alice", "bob"]))
     let sameRevision = try await alice.updating(fields(["alice"]))
@@ -394,7 +394,7 @@ import Testing
   }
 
   @Test func reclaimsSpecificNameBeyondSweepBatch() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     try await withHost(config(grace: 0), clock: clock) { (client: any TestClientProtocol) async throws in
       for number in 0..<20 {
         let label = "name\(number)"
@@ -408,7 +408,7 @@ import Testing
   }
 
   @Test func unavailableDatabaseIsBusy() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     let holder = try await identity(["alice"], clock: clock)
     let hosting = try await DiemProfileHosting(configuration: config(), databasePath: ":memory:", now: { clock.now })
     await hosting.shutdown()
@@ -425,7 +425,7 @@ import Testing
   }
 
   @Test func maxProfileLifetime() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     let limit: UInt64 = 15_552_000
     let atLimit = try await identity(["alice"], clock: clock, lifetime: limit)
     let overLimit = try await identity(["bob"], clock: clock, lifetime: limit + 1)
@@ -454,7 +454,7 @@ import Testing
   }
 
   @Test func preflightRejectsForgedProfilesBeforeVerification() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     let c = try config(updates: 1, bits: 4)
     let alice = try await identity(["alice"], clock: clock)
     let bob = try await identity(["bob"], clock: clock)
@@ -512,7 +512,7 @@ private struct Published: Decodable {
 }
 
 // Hummingbird's in-process client fixes authority to localhost.
-private struct TestAuthorityMiddleware: RouterMiddleware {
+struct TestAuthorityMiddleware: RouterMiddleware {
   func handle(_ request: Request, context: BasicRequestContext,
     next: (Request, BasicRequestContext) async throws -> Response
   ) async throws -> Response {
@@ -526,7 +526,7 @@ private struct TestAuthorityMiddleware: RouterMiddleware {
 struct HostingReadPerfTests {
   @Test func repeatedReads() async throws {
     let fixture = ProfileHostingTests()
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     let identity = try await fixture.identity(["alice"], clock: clock)
     try await fixture.withHost(clock: clock) { (client: any TestClientProtocol) async throws in
       #expect(try await fixture.put(client, identity.profile).status == .ok)
@@ -548,7 +548,7 @@ struct HostingReadPerfTests {
 
 extension ProfileHostingTests {
   @Test func existenceAndBytesShareExpiryBoundaries() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     let alice = try await identity(["alice"], clock: clock, lifetime: 10)
     let db = try await HostingDatabase(path: ":memory:")
     defer { await db.shutdown() }
@@ -583,7 +583,7 @@ extension ProfileHostingTests {
   }
 
   @Test func undecodableStoredProfileSetsNoFloor() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     let (stored, fresh) = try await advancedAndFresh(clock: clock)
     let db = try await HostingDatabase(path: ":memory:")
     defer { await db.shutdown() }
@@ -601,7 +601,7 @@ extension ProfileHostingTests {
   }
 
   @Test func decodableStoredProfileKeepsFloor() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     let (stored, fresh) = try await advancedAndFresh(clock: clock)
     let db = try await HostingDatabase(path: ":memory:")
     defer { await db.shutdown() }
@@ -618,7 +618,7 @@ extension ProfileHostingTests {
 
 extension HostingReadPerfTests {
   @Test func largeProfileProjection() async throws {
-    let clock = TestBackend()
+    let clock = TestBackend(now: legacyFixtureTime)
     let identity = try await TestIdentity(
       ProfileFields(domains: [try DomainName("alice.id.example")],
         applications: [ApplicationID("org.example.test"): .bytes([UInt8](repeating: 42, count: 100_000))]),

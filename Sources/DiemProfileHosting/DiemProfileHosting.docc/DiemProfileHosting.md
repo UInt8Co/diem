@@ -68,11 +68,45 @@ the grace period. New names need a proof of work whose difficulty rises as label
 shorter; names already held need none. Updates per identity are limited over a rolling
 hour.
 
+### Transfers on identity succession
+
+The policy lists `"succession": true`. A `PUT` of a `Diem/hosting-succession` body
+(`HostingSuccession` in `DiemProfileHostingClient`, at most the CBOR byte limit) to
+`https://<label>.<domain>/.well-known/diem/hosting/succession`, with the proof header of a
+profile `PUT`, publishes the successor's profile and moves the predecessor's names to it.
+The route exists only on child names; it answers `PUT` and `OPTIONS`.
+
+The host accepts when the succession verifies and its successor is the profile's
+identity key, the profile passes every check of an ordinary publication (except that it
+need not list the request's name), the predecessor holds the request's name with a live
+profile, and every listed name is held by the predecessor or the successor or is free;
+only free names need a proof, and the successor's claim and update limits apply. It runs
+the cheap checks first, verifies both signatures off-actor within the same bounded
+concurrency, then re-checks everything in one transaction that deletes the predecessor's
+claims, profile and update rows, records the succession and stores the successor's profile
+and claims. A name is never unclaimed in between, and names the profile does not list are
+released. A failed transfer changes nothing.
+
+Recorded successions are final and are never purged: every later publication or transfer
+by a recorded predecessor is refused, while repeating the identical transfer returns the
+same receipt. The new refusals are `invalid-succession` (422: an undecodable or
+unverifiable body, a legacy successor, or no live predecessor profile at the request's
+name), `succession-closed` (403), `identity-succeeded` (409) and `legacy-algorithm` (422).
+
+### The legacy cutoff
+
+From `LegacyCutoff.time` the host refuses a transfer whose predecessor's key is legacy
+(`succession-closed`), and any publication or transfer whose identity key or signing
+device key is legacy (`legacy-algorithm`). Stored legacy profiles are still served. The
+host's clock decides, as it does for validity windows.
+
 ### Apex hosts
 
 A host that publishes its own domain's identity elsewhere can reuse
 ``HostingResponses``, `HostingProblem/response()` and
 ``HostingProofHeader/validateForApex(_:)`` to answer in the same wire format.
+``HostingResponses`` also carries the succession refusals and
+``HostingResponses/requireCurrentAlgorithms(_:at:)`` for hosts that serve their own apex.
 
 ## Topics
 

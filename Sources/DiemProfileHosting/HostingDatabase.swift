@@ -20,6 +20,8 @@ actor HostingDatabase {
   private let logger = Logger(label: "diem.profile-hosting")
   private let ephemeralFile: String?
   private var closed = false
+  /// Thrown just before a transfer commits, after its writes. For tests.
+  private var commitFault: (@Sendable () throws -> Void)?
 
   init(path: String) async throws {
     eventLoop = MultiThreadedEventLoopGroup.singleton.next()
@@ -29,6 +31,7 @@ actor HostingDatabase {
     databases.use(.sqlite(.file(ephemeralFile ?? path)), as: .sqlite)
     let migrations = Migrations()
     migrations.add(CreateHostingTables())
+    migrations.add(CreateHostingSuccessions())
     let migrator = Migrator(databases: databases, migrations: migrations, logger: logger, on: eventLoop)
     do {
       let sql = try database() as! any SQLDatabase
@@ -57,6 +60,27 @@ actor HostingDatabase {
   func overwriteEncoding(identity: Data, with encoding: Data) async throws {
     try await (database() as! any SQLDatabase).raw(
       "UPDATE hosting_profiles SET encoding = \(bind: encoding) WHERE identity = \(bind: identity)").run()
+  }
+
+  /// Makes every later transfer fail after its writes and before it commits. For tests.
+  func failTransfersBeforeCommit(_ fault: (@Sendable () throws -> Void)?) { commitFault = fault }
+
+  /// Every row of the claim, profile, update and succession tables, in a stable order. For tests.
+  func snapshot() async throws -> [String] {
+    let sql = try database() as! any SQLDatabase
+    var rows: [String] = []
+    for (table, order) in [("hosting_claims", "label"), ("hosting_profiles", "identity"),
+      ("hosting_updates", "identity, accepted"), ("hosting_successions", "predecessor")] {
+      for row in try await sql.raw("SELECT * FROM \(ident: table) ORDER BY \(unsafeRaw: order)").all() {
+        let values = try row.allColumns.map { column -> String in
+          if let data = try? row.decode(column: column, as: Data.self) { return data.base64EncodedString() }
+          if let text = try? row.decode(column: column, as: String.self) { return text }
+          return String(try row.decode(column: column, as: Int64.self))
+        }
+        rows.append(table + ": " + values.joined(separator: " "))
+      }
+    }
+    return rows
   }
 
   func shutdown() async {
@@ -125,8 +149,9 @@ actor HostingDatabase {
     let answer: HostingReceipt
   }
 
+  /// A transfer's request label need not be listed: it names the predecessor's claim.
   private static func prepare(_ profile: ProfileRecord, label: String,
-    configuration c: DiemProfileHostingConfiguration, now: UInt64
+    configuration c: DiemProfileHostingConfiguration, now: UInt64, transfer: Bool = false
   ) throws -> PreparedPublish {
     guard profile.validity.contains(now),
       profile.devices.allSatisfy({ $0.validity.contains(now) })
@@ -143,7 +168,7 @@ actor HostingDatabase {
     let suffix = "." + c.domain
     let labels = profile.domains.map(\.name).filter { $0.hasSuffix(suffix) }
       .map { String($0.dropLast(suffix.count)) }.sorted()
-    guard profile.serves(label + suffix) || labels.isEmpty else {
+    guard transfer || profile.serves(label + suffix) || labels.isEmpty else {
       throw HostingProblem(.hostNotListed, status: 422, detail: "The profile does not list the request host")
     }
     let invalid = labels.filter { !c.validLabel($0) }
@@ -221,6 +246,8 @@ actor HostingDatabase {
     let p = try Self.prepare(profile, label: label, configuration: c, now: now)
     return try await database().withConnection { db in
       let sql = db as! any SQLDatabase
+      try await Self.refuseSucceeded(p.identity, on: sql)
+      try HostingResponses.requireCurrentAlgorithms(profile, at: now)
       let held = try await sql.raw("""
         SELECT c.label FROM hosting_claims c JOIN hosting_profiles p ON p.identity = c.identity
         WHERE c.identity = \(bind: p.identity) AND p.expires >= \(bind: p.expiryFloor)
@@ -274,23 +301,9 @@ actor HostingDatabase {
       let sql = db as! any SQLDatabase
       try await sql.raw("BEGIN IMMEDIATE").run()
       do {
-        let stale = try await sql.raw("SELECT identity FROM hosting_profiles WHERE expires < \(bind: p.expiryFloor) ORDER BY expires LIMIT 16").all()
-        for row in stale {
-          try await Self.purge(try row.decode(column: "identity", as: Data.self), on: sql)
-        }
-        // Targeted lookups reclaim needed names even when the bounded sweep has a backlog.
-        for name in p.labels {
-          if let row = try await sql.raw("""
-            SELECT p.identity FROM hosting_profiles p JOIN hosting_claims c ON c.identity = p.identity
-            WHERE c.label = \(bind: name) AND p.expires < \(bind: p.expiryFloor)
-            """).first() {
-            try await Self.purge(try row.decode(column: "identity", as: Data.self), on: sql)
-          }
-        }
-        if let row = try await sql.raw("SELECT expires FROM hosting_profiles WHERE identity = \(bind: p.identity)").first(),
-          try row.decode(column: "expires", as: Int64.self) < p.expiryFloor {
-          try await Self.purge(p.identity, on: sql)
-        }
+        try await Self.sweep(p, on: sql)
+        try await Self.refuseSucceeded(p.identity, on: sql)
+        try HostingResponses.requireCurrentAlgorithms(profile, at: now)
         let held = try await sql.raw("SELECT label FROM hosting_claims WHERE identity = \(bind: p.identity)").all()
           .map { try $0.decode(column: "label", as: String.self) }
         guard profile.serves(label + p.suffix) || (p.labels.isEmpty && held.contains(label)) else {
@@ -320,18 +333,7 @@ actor HostingDatabase {
           throw HostingProblem(.rateLimited, status: 429, detail: "The hourly update limit has been reached",
             retryAfter: Self.retryAfterSeconds(nowSigned: p.nowSigned, oldest: oldest))
         }
-        try await sql.raw("""
-          INSERT INTO hosting_profiles (identity, revision, generation, expires, digest, encoding)
-          VALUES (\(bind: p.identity), \(bind: String(profile.revision)), \(bind: String(profile.generation)),
-            \(bind: Int64(clamping: profile.validity.expiresAt)), \(bind: p.digest), \(bind: p.encoding))
-          ON CONFLICT(identity) DO UPDATE SET revision = excluded.revision, generation = excluded.generation,
-            expires = excluded.expires, digest = excluded.digest, encoding = excluded.encoding
-          """).run()
-        try await sql.raw("DELETE FROM hosting_claims WHERE identity = \(bind: p.identity)").run()
-        for name in p.labels {
-          try await sql.raw("INSERT INTO hosting_claims (label, identity) VALUES (\(bind: name), \(bind: p.identity))").run()
-        }
-        try await sql.raw("INSERT INTO hosting_updates (identity, accepted) VALUES (\(bind: p.identity), \(bind: p.nowSigned))").run()
+        try await Self.store(profile, p, on: sql)
         try await sql.raw("COMMIT").run()
         return p.answer
       } catch {
@@ -343,10 +345,191 @@ actor HostingDatabase {
     }
   }
 
+  /// Purges a bounded batch of expired profiles, the expired holders of `p`'s names and
+  /// `p`'s own expired profile. Recorded successions are never purged.
+  private static func sweep(_ p: PreparedPublish, on sql: any SQLDatabase) async throws {
+    let stale = try await sql.raw("SELECT identity FROM hosting_profiles WHERE expires < \(bind: p.expiryFloor) ORDER BY expires LIMIT 16").all()
+    for row in stale {
+      try await Self.purge(try row.decode(column: "identity", as: Data.self), on: sql)
+    }
+    // Targeted lookups reclaim needed names even when the bounded sweep has a backlog.
+    for name in p.labels {
+      if let row = try await sql.raw("""
+        SELECT p.identity FROM hosting_profiles p JOIN hosting_claims c ON c.identity = p.identity
+        WHERE c.label = \(bind: name) AND p.expires < \(bind: p.expiryFloor)
+        """).first() {
+        try await Self.purge(try row.decode(column: "identity", as: Data.self), on: sql)
+      }
+    }
+    if let row = try await sql.raw("SELECT expires FROM hosting_profiles WHERE identity = \(bind: p.identity)").first(),
+      try row.decode(column: "expires", as: Int64.self) < p.expiryFloor {
+      try await Self.purge(p.identity, on: sql)
+    }
+  }
+
+  /// Refuses an identity this host recorded as a predecessor (finality).
+  private static func refuseSucceeded(_ identity: Data, on sql: any SQLDatabase) async throws {
+    if try await sql.raw("SELECT 1 FROM hosting_successions WHERE predecessor = \(bind: identity)").first() != nil {
+      throw HostingResponses.identitySucceeded
+    }
+  }
+
+  /// Every check of a transfer, on live rows only. Returns the receipt of an identical,
+  /// already accepted transfer; mutates nothing.
+  private static func checkTransfer(_ body: HostingSuccession, _ p: PreparedPublish, label: String,
+    proof: String?, configuration c: DiemProfileHostingConfiguration, now: UInt64, on sql: any SQLDatabase
+  ) async throws -> HostingReceipt? {
+    let profile = body.profile
+    let predecessor = Data(body.succession.predecessor.id.bytes)
+    let recorded = try await sql.raw(
+      "SELECT successor FROM hosting_successions WHERE predecessor = \(bind: predecessor)").first()
+    if let recorded, try recorded.decode(column: "successor", as: Data.self) == p.identity,
+      let row = try await sql.raw("""
+        SELECT digest, encoding FROM hosting_profiles
+        WHERE identity = \(bind: p.identity) AND expires >= \(bind: p.expiryFloor)
+        """).first(),
+      try row.decode(column: "digest", as: Data.self) == p.digest,
+      try row.decode(column: "encoding", as: Data.self) == p.encoding {
+      return p.answer
+    }
+    guard recorded == nil else { throw HostingResponses.identitySucceeded }
+    try await refuseSucceeded(p.identity, on: sql)
+    guard try await sql.raw("""
+      SELECT 1 FROM hosting_claims c JOIN hosting_profiles p ON p.identity = c.identity
+      WHERE c.label = \(bind: label) AND c.identity = \(bind: predecessor) AND p.expires >= \(bind: p.expiryFloor)
+      """).first() != nil else {
+      throw HostingProblem(.invalidSuccession, status: 422,
+        detail: "The predecessor holds no live profile at the request host")
+    }
+    if LegacyCutoff.isClosed(at: now), body.succession.predecessor.key.algorithm.isLegacy {
+      throw HostingResponses.successionClosed
+    }
+    try HostingResponses.requireCurrentAlgorithms(profile, at: now)
+    if let row = try await sql.raw("""
+      SELECT revision, generation, digest, encoding FROM hosting_profiles
+      WHERE identity = \(bind: p.identity) AND expires >= \(bind: p.expiryFloor)
+      """).first(),
+      try checkStoredProfile(row, profile: profile, digest: p.digest, encoding: p.encoding) {
+      throw HostingProblem(.staleRevision, status: 409,
+        detail: "Revision must increase and device generation must not decrease")
+    }
+    var held: [String] = []
+    var taken: [HostingProblem.Label] = []
+    for name in p.labels {
+      guard let row = try await sql.raw("""
+        SELECT c.identity FROM hosting_claims c JOIN hosting_profiles p ON p.identity = c.identity
+        WHERE c.label = \(bind: name) AND p.expires >= \(bind: p.expiryFloor)
+        """).first() else { continue }
+      let holder = try row.decode(column: "identity", as: Data.self)
+      if holder == predecessor || holder == p.identity { held.append(name) }
+      else { taken.append(.init(label: name, reason: "name-taken")) }
+    }
+    guard taken.isEmpty else {
+      throw HostingProblem(.nameTaken, status: 409, detail: "Names already held", labels: taken)
+    }
+    try validateProof(proof, profile: profile, labels: p.labels, held: held, configuration: c)
+    let countRow = try await sql.raw("""
+      SELECT COUNT(*) AS count, MIN(u.accepted) AS oldest
+      FROM hosting_updates u JOIN hosting_profiles p ON p.identity = u.identity
+      WHERE u.identity = \(bind: p.identity) AND p.expires >= \(bind: p.expiryFloor)
+        AND u.accepted > \(bind: p.nowSigned - 3600)
+      """).first()!
+    if try countRow.decode(column: "count", as: Int.self) >= c.maxUpdatesPerIdentityPerHour {
+      let oldest = try countRow.decode(column: "oldest", as: Int64.self)
+      throw HostingProblem(.rateLimited, status: 429, detail: "The hourly update limit has been reached",
+        retryAfter: retryAfterSeconds(nowSigned: p.nowSigned, oldest: oldest))
+    }
+    return nil
+  }
+
+  /// Read-only transfer checks before signature verification; a receipt only for an
+  /// identical, already accepted transfer.
+  func preflightTransfer(_ body: HostingSuccession, label: String, proof: String?,
+    configuration c: DiemProfileHostingConfiguration, now: UInt64
+  ) async throws -> HostingReceipt? {
+    let p = try Self.prepare(body.profile, label: label, configuration: c, now: now, transfer: true)
+    return try await database().withConnection { db in
+      try await Self.checkTransfer(body, p, label: label, proof: proof, configuration: c, now: now,
+        on: db as! any SQLDatabase)
+    }
+  }
+
+  /// Re-runs every transfer check and, in one transaction, moves the predecessor's names
+  /// to the successor: the predecessor's claims, profile and updates are deleted, the
+  /// succession is recorded, and the successor's profile and claims are stored.
+  func transfer(_ body: HostingSuccession, label: String, proof: String?,
+    configuration c: DiemProfileHostingConfiguration, now: UInt64
+  ) async throws -> HostingReceipt {
+    let profile = body.profile
+    let p = try Self.prepare(profile, label: label, configuration: c, now: now, transfer: true)
+    let predecessor = Data(body.succession.predecessor.id.bytes)
+    let fault = commitFault
+    return try await database().withConnection { db in
+      let sql = db as! any SQLDatabase
+      try await sql.raw("BEGIN IMMEDIATE").run()
+      do {
+        try await Self.sweep(p, on: sql)
+        if let answer = try await Self.checkTransfer(body, p, label: label, proof: proof,
+          configuration: c, now: now, on: sql) {
+          try await sql.raw("COMMIT").run()
+          return answer
+        }
+        try await Self.purge(predecessor, on: sql)
+        try await sql.raw("""
+          INSERT INTO hosting_successions (predecessor, successor, accepted)
+          VALUES (\(bind: predecessor), \(bind: p.identity), \(bind: p.nowSigned))
+          """).run()
+        try await sql.raw("DELETE FROM hosting_updates WHERE identity = \(bind: p.identity) AND accepted <= \(bind: p.nowSigned - 3600)").run()
+        try await Self.store(profile, p, on: sql)
+        try fault?()
+        try await sql.raw("COMMIT").run()
+        return p.answer
+      } catch {
+        do { try await sql.raw("ROLLBACK").run() } catch {
+          self.logger.warning("hosting rollback failed: \(error)")
+        }
+        throw error
+      }
+    }
+  }
+
+  /// Stores `profile` with its claims and one update row.
+  private static func store(_ profile: ProfileRecord, _ p: PreparedPublish, on sql: any SQLDatabase) async throws {
+    try await sql.raw("""
+      INSERT INTO hosting_profiles (identity, revision, generation, expires, digest, encoding)
+      VALUES (\(bind: p.identity), \(bind: String(profile.revision)), \(bind: String(profile.generation)),
+        \(bind: Int64(clamping: profile.validity.expiresAt)), \(bind: p.digest), \(bind: p.encoding))
+      ON CONFLICT(identity) DO UPDATE SET revision = excluded.revision, generation = excluded.generation,
+        expires = excluded.expires, digest = excluded.digest, encoding = excluded.encoding
+      """).run()
+    try await sql.raw("DELETE FROM hosting_claims WHERE identity = \(bind: p.identity)").run()
+    for name in p.labels {
+      try await sql.raw("INSERT INTO hosting_claims (label, identity) VALUES (\(bind: name), \(bind: p.identity))").run()
+    }
+    try await sql.raw("INSERT INTO hosting_updates (identity, accepted) VALUES (\(bind: p.identity), \(bind: p.nowSigned))").run()
+  }
+
   private static func purge(_ identity: Data, on sql: any SQLDatabase) async throws {
     try await sql.raw("DELETE FROM hosting_claims WHERE identity = \(bind: identity)").run()
     try await sql.raw("DELETE FROM hosting_updates WHERE identity = \(bind: identity)").run()
     try await sql.raw("DELETE FROM hosting_profiles WHERE identity = \(bind: identity)").run()
+  }
+}
+
+/// The recorded successions: each predecessor's identity ID, its successor's, and when the
+/// transfer was accepted. The expiry purge never deletes these rows.
+struct CreateHostingSuccessions: AsyncMigration {
+  var name: String { "DiemProfileHosting.CreateHostingSuccessions" }
+
+  func prepare(on database: any Database) async throws {
+    try await (database as! any SQLDatabase).raw("""
+      CREATE TABLE hosting_successions (predecessor BLOB PRIMARY KEY NOT NULL CHECK(length(predecessor) = 32),
+        successor BLOB NOT NULL, accepted INTEGER NOT NULL)
+      """).run()
+  }
+
+  func revert(on database: any Database) async throws {
+    try await (database as! any SQLDatabase).raw("DROP TABLE hosting_successions").run()
   }
 }
 

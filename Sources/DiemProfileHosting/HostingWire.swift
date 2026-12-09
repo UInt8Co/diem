@@ -28,6 +28,8 @@ enum HostingJSON {
     let claimGraceAfterExpiry: Int
     let maxProfileLifetime: Int
     let proofOfWork: ProofOfWork
+    /// Transfers on identity succession are accepted at every child name.
+    var succession = true
 
     init(_ c: DiemProfileHostingConfiguration) {
       domain = c.domain
@@ -87,6 +89,30 @@ public enum HostingResponses {
   public static func published(identity: Data, revision: UInt64, domains: [String]) throws -> Response {
     try HostingJSON.response(HostingJSON.Published(identity: Base64URL.encode(identity), revision: revision,
       domains: domains))
+  }
+
+  /// 422: an undecodable or unverifiable transfer, a legacy successor, or a predecessor
+  /// with no live profile at the request's name.
+  public static let invalidSuccession = HostingProblem(.invalidSuccession, status: 422,
+    detail: "The succession is malformed, invalid or has no live predecessor here")
+  /// 403: a transfer from a legacy predecessor at or after ``Diem/LegacyCutoff``.
+  public static let successionClosed = HostingProblem(.successionClosed, status: 403,
+    detail: "Transfers from legacy identities closed at the cutoff")
+  /// 409: a publication or transfer by an identity recorded as a predecessor.
+  public static let identitySucceeded = HostingProblem(.identitySucceeded, status: 409,
+    detail: "The identity has been succeeded")
+  /// 422: from ``Diem/LegacyCutoff``, a profile whose identity key or signing device key is legacy.
+  public static let legacyAlgorithm = HostingProblem(.legacyAlgorithm, status: 422,
+    detail: "Legacy identity and device keys are refused from the cutoff")
+
+  /// Throws ``legacyAlgorithm`` when `time` is at or after ``Diem/LegacyCutoff`` and
+  /// `profile`'s identity key or signing device key is legacy. Stored legacy profiles are
+  /// still served; only new publications and transfers are refused.
+  public static func requireCurrentAlgorithms(_ profile: ProfileRecord, at time: UInt64) throws {
+    guard LegacyCutoff.isClosed(at: time) else { return }
+    if profile.identityKey.key.algorithm.isLegacy || profile.signer.key.algorithm.isLegacy {
+      throw legacyAlgorithm
+    }
   }
 }
 
