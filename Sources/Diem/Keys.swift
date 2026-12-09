@@ -2,9 +2,11 @@
 public enum KeyProtection: Sendable, Hashable {
   /// Secret bytes are in process memory and can be exported.
   case software
-  /// A platform-held secret that cannot be exported, without a hardware guarantee.
+  /// A platform-held secret that cannot be exported, without a hardware guarantee: a
+  /// non-extractable WebCrypto key, or a software key whose secret a platform key store wraps.
   case nonExportable
-  /// The secret never leaves platform hardware such as the Secure Enclave or Android Keystore.
+  /// The secret never leaves platform hardware such as the Secure Enclave or Android
+  /// Keystore, whatever the key's algorithm.
   case hardware
 }
 

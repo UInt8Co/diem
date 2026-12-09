@@ -10,8 +10,8 @@ import Testing
   func identity(_ labels: [String] = []) async throws -> TestIdentity {
     let domains = try labels.map { try DomainName($0.contains(".") ? $0 : $0 + ".id.example") }
     return try await TestIdentity(ProfileFields(domains: domains, applications: [.test: .bytes([1])]),
-      identityKey: .generate(.ed25519, using: backend),
-      deviceKey: .generate(.ed25519, using: backend), using: backend)
+      identityKey: .restored(.ed25519, using: backend),
+      deviceKey: .restored(.ed25519, using: backend), using: backend)
   }
 
   @Test func claimSeveralUpdateAndRelease() async throws {

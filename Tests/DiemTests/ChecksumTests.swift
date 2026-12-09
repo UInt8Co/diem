@@ -67,7 +67,7 @@ private func genericProofChecksum(_ proof: some Proof) -> Digest { proof.checksu
 
   @Test func signedMessageChecksumIgnoresOuterExtensionsAndDetectsCoreChanges() async throws {
     let extApp = try ApplicationID("org.example.ext")
-    let key = try await backend.makePrivateKey(.ed25519, for: .device)
+    let key = try await backend.restoredKey(.ed25519, for: .device)
     let signed = try await SignedMessage(signing: [1, 2, 3], with: key)
     #expect(signed.checksum == Digest(hashing: signed.coreEncoding))
     #expect(signed.checksum == Digest(hashing: signed.encoding))
@@ -102,8 +102,8 @@ private func genericProofChecksum(_ proof: some Proof) -> Digest { proof.checksu
 
   @Test func deviceCertificateChecksumIgnoresOuterExtensionsAndDetectsCoreChanges() async throws {
     let extApp = try ApplicationID("org.example.ext")
-    let identityKey = try await IdentityPrivateKey.generate(.ed25519, using: backend)
-    let deviceKey = try await DevicePrivateKey.generate(.ed25519, using: backend)
+    let identityKey = try await IdentityPrivateKey.restored(.ed25519, using: backend)
+    let deviceKey = try await DevicePrivateKey.restored(.ed25519, using: backend)
     let identity = try await TestIdentity(
       .data([1]), identityKey: identityKey, deviceKey: deviceKey, using: backend)
     let cert = identity.profile.devices[0]
@@ -126,7 +126,7 @@ private func genericProofChecksum(_ proof: some Proof) -> Digest { proof.checksu
     let alteredSignature = try DeviceCertificate(encoding: flippingSignatureByte(in: cert.encoding))
     #expect(alteredSignature.checksum != cert.checksum)
 
-    let otherDevice = try await DevicePrivateKey.generate(.ed25519, using: backend)
+    let otherDevice = try await DevicePrivateKey.restored(.ed25519, using: backend)
     let otherCert = try await DeviceCertificate.issue(
       by: identityKey, for: otherDevice.publicKey, generation: 1, validity: cert.validity)
     #expect(otherCert.checksum != cert.checksum)
@@ -134,8 +134,8 @@ private func genericProofChecksum(_ proof: some Proof) -> Digest { proof.checksu
 
   @Test func profileChecksumIgnoresOuterAndNestedEnvelopesAndDetectsCoreChanges() async throws {
     let extApp = try ApplicationID("org.example.ext")
-    let identityKey = try await IdentityPrivateKey.generate(.ed25519, using: backend)
-    let deviceKey = try await DevicePrivateKey.generate(.ed25519, using: backend)
+    let identityKey = try await IdentityPrivateKey.restored(.ed25519, using: backend)
+    let deviceKey = try await DevicePrivateKey.restored(.ed25519, using: backend)
     let identity = try await TestIdentity(
       .data([1]), identityKey: identityKey, deviceKey: deviceKey, using: backend)
     let profile = identity.profile
@@ -203,11 +203,11 @@ private func genericProofChecksum(_ proof: some Proof) -> Digest { proof.checksu
     let alteredDeviceSig = try ProfileRecord(encoding: alteredDeviceSigRecord.value.encoded)
     #expect(alteredDeviceSig.checksum != profile.checksum)
 
-    let secondDevice = try await DevicePrivateKey.generate(.ed25519, using: backend)
+    let secondDevice = try await DevicePrivateKey.restored(.ed25519, using: backend)
     let withSecondDevice = try await identity.adding(secondDevice.publicKey)
     #expect(withSecondDevice.checksum != profile.checksum)
 
-    let otherIdentityKey = try await IdentityPrivateKey.generate(.ed25519, using: backend)
+    let otherIdentityKey = try await IdentityPrivateKey.restored(.ed25519, using: backend)
     let otherIdentity = try await TestIdentity(
       .data([1]), identityKey: otherIdentityKey, deviceKey: deviceKey, using: backend)
     #expect(otherIdentity.profile.checksum != profile.checksum)
@@ -232,8 +232,8 @@ private func genericProofChecksum(_ proof: some Proof) -> Digest { proof.checksu
   @Test func profileProtocolDefaultMatchesUnderlyingRecord() async throws {
     let extApp = try ApplicationID("org.example.ext")
     let content = ChecksumNoteProfile.Content(domain: try DomainName("note.example"), note: "hi")
-    let identityKey = try await IdentityPrivateKey.generate(.ed25519, using: backend)
-    let deviceKey = try await DevicePrivateKey.generate(.ed25519, using: backend)
+    let identityKey = try await IdentityPrivateKey.restored(.ed25519, using: backend)
+    let deviceKey = try await DevicePrivateKey.restored(.ed25519, using: backend)
     let identity = try await BasicIdentity<ChecksumNoteProfile>(
       content, identityKey: identityKey, deviceKey: deviceKey, using: backend)
     let noteProfile = identity.profile
@@ -253,8 +253,8 @@ private func genericProofChecksum(_ proof: some Proof) -> Digest { proof.checksu
 
   @Test func proofAndStatementProofChecksumIgnoresOuterExtensionsAndDetectsCoreChanges() async throws {
     let extApp = try ApplicationID("org.example.ext")
-    let identityKey = try await IdentityPrivateKey.generate(.ed25519, using: backend)
-    let deviceKey = try await DevicePrivateKey.generate(.ed25519, using: backend)
+    let identityKey = try await IdentityPrivateKey.restored(.ed25519, using: backend)
+    let deviceKey = try await DevicePrivateKey.restored(.ed25519, using: backend)
     let identity = try await TestIdentity(
       .data([1]), identityKey: identityKey, deviceKey: deviceKey, using: backend)
     let proof = try await identity.prove(ChecksumStatement(label: "alpha"))
@@ -311,7 +311,7 @@ private func genericProofChecksum(_ proof: some Proof) -> Digest { proof.checksu
     let extApp = try ApplicationID("org.example.ext")
     let seed = try IdentitySeed.generate(using: backend)
     let identity = try await seed.identityKey(.ed25519, using: backend).publicKey
-    let recipient = try await backend.makeEncryptionKey(.p256)
+    let recipient = try await backend.makeEncryptionKey()
     let sealed = try await seed.sealed(to: recipient.publicKey, identity: identity, using: backend)
     #expect(sealed.checksum == Digest(hashing: sealed.coreEncoding))
 
@@ -342,12 +342,12 @@ private func genericProofChecksum(_ proof: some Proof) -> Digest { proof.checksu
     alteredEncap[SealedIdentitySeed.cborKeyEncapsulatedKey] = .bytes(encap)
     #expect(try SealedIdentitySeed(encoding: alteredEncap.value.encoded).checksum != sealed.checksum)
 
-    let otherRecipient = try await backend.makeEncryptionKey(.p256)
+    let otherRecipient = try await backend.restoredEncryptionKey(.p256)
     var alteredRecipient = try CBOR(decoding: sealed.encoding).recordValue(requiredKeys: 0..<6)
     alteredRecipient[SealedIdentitySeed.cborKeyRecipient] = .bytes(otherRecipient.publicKey.encoding)
     #expect(try SealedIdentitySeed(encoding: alteredRecipient.value.encoded).checksum != sealed.checksum)
 
-    let otherIdentity = try await IdentityPrivateKey.generate(.ed25519, using: backend).publicKey
+    let otherIdentity = try await IdentityPrivateKey.restored(.ed25519, using: backend).publicKey
     var alteredIdentity = try CBOR(decoding: sealed.encoding).recordValue(requiredKeys: 0..<6)
     alteredIdentity[SealedIdentitySeed.cborKeyIdentityKey] = .bytes(otherIdentity.key.encoding)
     #expect(try SealedIdentitySeed(encoding: alteredIdentity.value.encoded).checksum != sealed.checksum)

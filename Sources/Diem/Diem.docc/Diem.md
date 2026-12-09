@@ -90,10 +90,12 @@ own identity key.
 
 New keys are post-quantum by default: ML-DSA-65 for signatures and X-Wing for encryption.
 P-384 (`PublicKey.Algorithm.p384`) is the signing fallback for hardware that cannot hold an
-ML-DSA-65 key; it is not post-quantum and cannot be derived from a seed. Ed25519, P-256 and
-X25519 remain for callers that choose them explicitly, such as hardware-backed P-256 keys;
-they are not post-quantum. `isLegacy` marks Ed25519 and P-256 signing keys and X25519 and
-P-256 encryption keys.
+ML-DSA-65 key; it is not post-quantum and cannot be derived from a seed. Ed25519 and P-256
+signing keys and X25519 and P-256 encryption keys are legacy (`isLegacy`) and not
+post-quantum. Diem never issues them: a backend's generators and the key types'
+`generate` throw ``DiemError/unsupportedAlgorithm`` for them, and a seed is never sealed to
+a legacy recipient. They are still restored from their secrets and still verify and open,
+so stored records keep verifying and existing identities can migrate.
 
 ``LegacyCutoff`` names 2027-01-01T00:00:00Z, the protocol-wide time from which
 applications stop accepting fresh uses of legacy keys for the identities they choose. Diem
@@ -149,13 +151,17 @@ rejects an incorrect word count, unknown words or a failed checksum.
 
 `identityKey(_:using:)` derives an Ed25519 or ML-DSA-65 identity key with HKDF-SHA256,
 an empty salt, and canonical CBOR info `{0:"Diem/identity-seed",1:1,2:1,3:algorithm}`.
-There is no default algorithm. P-256 identity derivation is unsupported. These are recovery words, not a BIP 39 wallet seed.
+There is no default algorithm. New identities use ML-DSA-65; Ed25519 derivation only
+restores an existing legacy identity so it can migrate. P-256 and P-384 identity
+derivation is unsupported. These are recovery words, not a BIP 39 wallet seed.
 `identityKey(matching:using:)` checks the derived key against a trusted profile.
 `Tests/Vectors/identity-seed.json` holds cross-language vectors.
 
 ``SealedIdentitySeed`` encrypts the entropy to an encryption key for storage or transfer.
 The record `{0:"Diem/sealed-identity-seed",1:1,2:identity,3:recipient,4:encapsulatedKey,5:ciphertext}`
 binds keys 0–3 as both HPKE info and AAD. Opening re-derives and checks the identity.
+Sealing to a legacy recipient is refused; a seed sealed to one before still opens, so it
+can be sealed again to a current key.
 Recovery words are the backup; applications own encrypted seed custody and consent.
 
 `Profile.enrolling(_:identityKey:removing:publishing:profileLifetime:deviceLifetime:using:)`
@@ -166,17 +172,17 @@ rejects unknown IDs and removal of the fresh signer. `publishing` optionally rep
 the content; otherwise its fields are preserved. The caller obtains the latest trusted
 profile, enforces its version floor, retains and publishes the new revision. Device keys
 stay on their creating device.
-``KeyProtection/nonExportable`` describes platform-held keys such as non-extractable
-WebCrypto keys without claiming hardware protection; ``KeyProtection/hardware`` remains
-for hardware stores such as Secure Enclave.
+``KeyProtection/nonExportable`` describes platform-held keys without claiming hardware
+protection, such as non-extractable WebCrypto keys and software keys whose secret a
+platform key store wraps; ``KeyProtection/hardware`` is for hardware stores such as the
+Secure Enclave, whatever the curve.
 
 ## Linking a device
 
 A new device joins an identity by QR code without the identity key leaving the approving
 device, unless the approver chooses to transfer custody. The new device makes a
 ``DeviceLinkRequest`` (its device key, an ephemeral X-Wing post-quantum hybrid recipient
-key — or P-256 fallback where X-Wing is unavailable — a display label and the
-algorithms it can verify) and shows its ``DeviceLinkCode``, the request's digest and a
+key, a display label and the algorithms it can verify) and shows its ``DeviceLinkCode``, the request's digest and a
 32-byte secret, as a QR code. The application chooses the QR URL and its parameter name;
 Diem supplies the code's strict base64url `parameter`. The request itself travels over any
 channel; the approver checks the received bytes with `matches(_:)` and calls

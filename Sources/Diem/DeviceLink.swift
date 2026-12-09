@@ -31,16 +31,12 @@ public struct DeviceLinkRequest: Hashable, Sendable {
     algorithm == .xWing || algorithm == .p256
   }
 
-  /// Generates an ephemeral recipient key for device linking, preferring post-quantum hybrid
-  /// X-Wing and falling back to P-256 only when `backend` reports ``DiemError/unsupportedAlgorithm``.
+  /// Generates an ephemeral X-Wing recipient key for device linking. A backend without
+  /// X-Wing throws ``DiemError/unsupportedAlgorithm``: Diem issues no legacy key to fall back to.
   public static func makeRecipientKey(using backend: some CryptoBackend) async throws
     -> EncryptionPrivateKey
   {
-    do {
-      return try await backend.makeEncryptionKey(.xWing)
-    } catch DiemError.unsupportedAlgorithm {
-      return try await backend.makeEncryptionKey(.p256)
-    }
+    try await backend.makeEncryptionKey(.xWing)
   }
 
   public init(

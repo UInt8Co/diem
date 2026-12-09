@@ -5,7 +5,8 @@ import Foundation
 /// A ``Diem/CryptoBackend`` on Swift Crypto. ML-DSA-65 and X-Wing need OS 26 on Apple platforms.
 ///
 /// P-384 is verify-and-restore only: the algorithm exists for hardware keys, so generating
-/// one throws ``Diem/DiemError/unsupportedAlgorithm``.
+/// one throws ``Diem/DiemError/unsupportedAlgorithm``. So does generating a key of a legacy
+/// algorithm; legacy keys are restored from their secrets only.
 public struct SwiftCryptoBackend: CryptoBackend {
   public init() {}
 
@@ -19,7 +20,9 @@ public struct SwiftCryptoBackend: CryptoBackend {
   public func makePrivateKey(
     _ algorithm: PublicKey.Algorithm, for purpose: PublicKey.Purpose, restoring raw: [UInt8]?
   ) async throws -> PrivateKey {
-    try normalized(.invalidKey) {
+    // Legacy keys are restored, never generated.
+    guard raw != nil || !algorithm.isLegacy else { throw DiemError.unsupportedAlgorithm }
+    return try normalized(.invalidKey) {
       switch algorithm {
       case .ed25519:
         let key = try raw.map { try Curve25519.Signing.PrivateKey(rawRepresentation: $0) }
@@ -96,7 +99,9 @@ public struct SwiftCryptoBackend: CryptoBackend {
   public func makeEncryptionKey(
     _ algorithm: EncryptionPublicKey.Algorithm, restoring raw: [UInt8]?
   ) async throws -> EncryptionPrivateKey {
-    try normalized(.invalidKey) {
+    // Legacy keys are restored, never generated.
+    guard raw != nil || !algorithm.isLegacy else { throw DiemError.unsupportedAlgorithm }
+    return try normalized(.invalidKey) {
       switch algorithm {
       case .x25519:
         let key = try raw.map { try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: $0) }

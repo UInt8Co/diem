@@ -31,3 +31,40 @@ public final class TestBackend: CryptoBackend {
     -> SealedBox
   { try await base.seal(plaintext, to: key, context: context) }
 }
+
+extension CryptoBackend {
+  /// A software signing key of any algorithm, restored from random bytes. Backends generate
+  /// no legacy or P-384 keys but restore them, so tests that need one restore it here.
+  public func restoredKey(_ algorithm: PublicKey.Algorithm, for purpose: PublicKey.Purpose)
+    async throws -> PrivateKey
+  {
+    try await makePrivateKey(
+      algorithm, for: purpose, restoring: randomBytes(count: algorithm == .p384 ? 48 : 32))
+  }
+
+  /// A software encryption key of any algorithm, restored from random bytes; see
+  /// ``restoredKey(_:for:)``.
+  public func restoredEncryptionKey(_ algorithm: EncryptionPublicKey.Algorithm)
+    async throws -> EncryptionPrivateKey
+  {
+    try await makeEncryptionKey(algorithm, restoring: randomBytes(count: 32))
+  }
+}
+
+extension IdentityPrivateKey {
+  /// A software identity key of any algorithm; see ``Diem/CryptoBackend/restoredKey(_:for:)``.
+  public static func restored(_ algorithm: PublicKey.Algorithm, using backend: some CryptoBackend)
+    async throws -> Self
+  {
+    try Self(await backend.restoredKey(algorithm, for: .identity))
+  }
+}
+
+extension DevicePrivateKey {
+  /// A software device key of any algorithm; see ``Diem/CryptoBackend/restoredKey(_:for:)``.
+  public static func restored(_ algorithm: PublicKey.Algorithm, using backend: some CryptoBackend)
+    async throws -> Self
+  {
+    try Self(await backend.restoredKey(algorithm, for: .device))
+  }
+}

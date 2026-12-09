@@ -9,8 +9,8 @@ import Testing
   func identity() async throws -> TestIdentity {
     let backend = TestBackend()
     return try await TestIdentity(ProfileFields(domains: [DomainName("alice.id.example")]),
-      identityKey: .generate(.ed25519, using: backend),
-      deviceKey: .generate(.ed25519, using: backend), using: backend)
+      identityKey: .restored(.ed25519, using: backend),
+      deviceKey: .restored(.ed25519, using: backend), using: backend)
   }
 
   @Test func invalidRefusalsDoNoWork() async throws {

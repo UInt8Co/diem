@@ -69,7 +69,7 @@ import Testing
       deviceKey: .generate(using: backend), using: backend)
     let restored = try IdentitySeed(phrase: seed.phrase)
     let matching = try await restored.identityKey(matching: owner.profile.identityKey, using: backend)
-    let device = try await DevicePrivateKey.generate(.p256, using: backend)
+    let device = try await DevicePrivateKey.restored(.p256, using: backend)
     let profile = try await owner.profile.enrolling(device, identityKey: matching, using: backend)
     try await profile.verify(using: backend)
     #expect(profile.devices.count == 2)

@@ -16,7 +16,7 @@ import Testing
   {
     try await TestIdentity(ProfileFields(domains: [domain], applications: [.test: .bytes([1])]),
       identityKey: (seed ?? self.seed).identityKey(.ed25519, using: backend),
-      deviceKey: .generate(.ed25519, using: backend), profileLifetime: lifetime, using: backend)
+      deviceKey: .restored(.ed25519, using: backend), profileLifetime: lifetime, using: backend)
   }
 
   func request(
@@ -24,8 +24,8 @@ import Testing
     verifies: [PublicKey.Algorithm] = [.ed25519],
     recipientAlgorithm: EncryptionPublicKey.Algorithm = .xWing
   ) async throws -> (DeviceLinkRequest, EncryptionPrivateKey) {
-    let recipient = try await backend.makeEncryptionKey(recipientAlgorithm)
-    return (try await DeviceLinkRequest(device: DevicePrivateKey.generate(.ed25519, using: backend).publicKey,
+    let recipient = try await backend.restoredEncryptionKey(recipientAlgorithm)
+    return (try await DeviceLinkRequest(device: DevicePrivateKey.restored(.ed25519, using: backend).publicKey,
       recipient: recipient.publicKey, label: label, verifies: verifies), recipient)
   }
 
@@ -131,7 +131,7 @@ import Testing
     for algorithms: [PublicKey.Algorithm] in [[], [.ed25519, .ed25519]] {
       await #expect(throws: DiemError.invalidDeviceLink) { try await self.request(verifies: algorithms) }
     }
-    let x25519 = try await backend.makeEncryptionKey(.x25519)
+    let x25519 = try await backend.restoredEncryptionKey(.x25519)
     #expect(throws: DiemError.unsupportedAlgorithm) {
       try DeviceLinkRequest(device: request.device, recipient: x25519.publicKey, label: "x", verifies: [.ed25519])
     }
@@ -177,7 +177,8 @@ import Testing
     var alice = try await identity()
     try await alice.add(request.device)
     let other = try ApplicationID("org.example.other")
-    for transfer in [false, true] {
+    // A seed is never sealed to a legacy recipient.
+    for transfer in recipientAlgorithm.isLegacy ? [false] : [false, true] {
       let sealed = try await transfer ? seed.sealed(to: request.recipient, identity: alice.profile.identityKey, using: backend) : nil
       let applications: [ApplicationID: CBOR] = transfer ? [other: .bytes([0, 255])] : [:]
       let grant = try DeviceLinkGrant(profile: alice.profile, domain: domain, seed: sealed, applications: applications)
@@ -195,7 +196,7 @@ import Testing
     }
   }
 
-  @Test func recipientKeyPrefersXWingAndFallsBackToP256() async throws {
+  @Test func recipientKeyIsXWingWithoutALegacyFallback() async throws {
     struct P256OnlyBackend: CryptoBackend {
       let base: TestBackend
       var now: UInt64 { base.now }
@@ -217,10 +218,11 @@ import Testing
     }
     let preferred = try await DeviceLinkRequest.makeRecipientKey(using: backend)
     #expect(preferred.publicKey.algorithm == .xWing)
-    let fallback = try await DeviceLinkRequest.makeRecipientKey(using: P256OnlyBackend(base: backend))
-    #expect(fallback.publicKey.algorithm == .p256)
+    await #expect(throws: DiemError.unsupportedAlgorithm) {
+      try await DeviceLinkRequest.makeRecipientKey(using: P256OnlyBackend(base: backend))
+    }
     // Generated code always carries a 32-byte secret.
-    let device = try await DevicePrivateKey.generate(.ed25519, using: backend).publicKey
+    let device = try await DevicePrivateKey.restored(.ed25519, using: backend).publicKey
     let req = try DeviceLinkRequest(device: device, recipient: preferred.publicKey, label: "PQ", verifies: [.ed25519])
     let generatedCode = try DeviceLinkCode(request: req, using: backend)
     #expect(generatedCode.secret.count == 32)
@@ -306,7 +308,7 @@ import Testing
     let foreignSeed = try IdentitySeed.generate(using: backend)
     let stranger = try await identity(seed: foreignSeed)
     let foreignKey = try await foreignSeed.sealed(to: request.recipient, identity: stranger.profile.identityKey, using: backend)
-    let otherRecipient = try await backend.makeEncryptionKey(.p256)
+    let otherRecipient = try await backend.makeEncryptionKey()
     let misaddressed = try await seed.sealed(to: otherRecipient.publicKey, identity: certified.identityKey, using: backend)
     let cases: [(String, [UInt8], UInt64)] = [
       ("before adding", plaintext(beforeAdding), backend.now),
@@ -344,9 +346,9 @@ import Testing
         await #expect(throws: DiemError.invalidDeviceLink) { try await open(response, recipient, request, code: code) }
       }
     }
-    let edIdentity = try await IdentityPrivateKey.generate(.ed25519, using: backend)
-    let p256Device = try await DevicePrivateKey.generate(.p256, using: backend)
-    let edDevice = try await DevicePrivateKey.generate(.ed25519, using: backend)
+    let edIdentity = try await IdentityPrivateKey.restored(.ed25519, using: backend)
+    let p256Device = try await DevicePrivateKey.restored(.p256, using: backend)
+    let edDevice = try await DevicePrivateKey.restored(.ed25519, using: backend)
     try request.requireCompatible(identityKey: edIdentity.publicKey, device: edDevice.publicKey)
     #expect(throws: DiemError.unsupportedAlgorithm) {
       try request.requireCompatible(identityKey: edIdentity.publicKey, device: p256Device.publicKey)

@@ -32,7 +32,7 @@ import Testing
       try await samples.invalid("device-public-key", "\(name)-identity-key-as-device", identity.profile.identityKey.key.encoding, decodeDevice)
     }
     for algorithm in EncryptionPublicKey.Algorithm.allCases {
-      let key = try await backend.makeEncryptionKey(algorithm).publicKey.encoding
+      let key = try await backend.restoredEncryptionKey(algorithm).publicKey.encoding
       try await samples.valid("encryption-public-key", "\(algorithm)-encryption-key", key, decodeEncryption)
       try await samples.invalid("public-key", "\(algorithm)-encryption-key-as-signing", key) { _ = try PublicKey(encoding: $0) }
     }
@@ -69,7 +69,7 @@ import Testing
       try await samples.invalid("proof", "\(name)-profile-as-proof", profile.encoding, decodeProof)
     }
     var alice = identities[0]
-    let laptop = try await DevicePrivateKey.generate(.ed25519, using: backend)
+    let laptop = try await DevicePrivateKey.restored(.ed25519, using: backend)
     _ = try await alice.add(laptop.publicKey)
     _ = try await alice.update(ProfileFields(domains: [domain, try DomainName("a.example")]))
     try await samples.valid("profile", "profile-revision-3", alice.profile.encoding, decodeProfile)
@@ -108,8 +108,8 @@ import Testing
     }
     let seed = try IdentitySeed(entropy: Array(repeating: 8, count: 32))
     let seeded = try await TestIdentity(fields, identityKey: seed.identityKey(.ed25519, using: backend),
-      deviceKey: .generate(.ed25519, using: backend), using: backend)
-    let recipient = try await backend.makeEncryptionKey(.p256)
+      deviceKey: .restored(.ed25519, using: backend), using: backend)
+    let recipient = try await backend.makeEncryptionKey()
     let sealed = try await seed.sealed(to: recipient.publicKey, identity: seeded.profile.identityKey, using: backend)
     try await samples.valid("sealed-identity-seed", "sealed-seed", sealed.encoding) { _ = try SealedIdentitySeed(encoding: $0) }
     try await samples.valid("sealed-identity-seed-context", "sealed-seed-context",
@@ -118,10 +118,11 @@ import Testing
     // Device linking: a new device asks to join `seeded`, which certifies it and grants it.
     let xwingRecipient = try await backend.makeEncryptionKey(.xWing)
     let xwingSealed = try await seed.sealed(to: xwingRecipient.publicKey, identity: seeded.profile.identityKey, using: backend)
-    let newDevice = try await DevicePrivateKey.generate(.ed25519, using: backend)
+    let newDevice = try await DevicePrivateKey.restored(.ed25519, using: backend)
     let request = try DeviceLinkRequest(device: newDevice.publicKey, recipient: xwingRecipient.publicKey,
       label: "Desktop", verifies: [.ed25519])
-    let p256Request = try DeviceLinkRequest(device: newDevice.publicKey, recipient: recipient.publicKey,
+    let p256Recipient = try await backend.restoredEncryptionKey(.p256)
+    let p256Request = try DeviceLinkRequest(device: newDevice.publicKey, recipient: p256Recipient.publicKey,
       label: "Legacy", verifies: [.ed25519])
     let code = try DeviceLinkCode(requestDigest: request.digest, secret: Array(0..<32))
     let p256Code = try DeviceLinkCode(requestDigest: p256Request.digest, secret: Array(0..<32))
@@ -136,7 +137,7 @@ import Testing
     try await samples.invalid("device-link-context", "link-code-as-context", code.encoding, decodeContext)
     try await samples.invalid("device-link-code", "link-code-short-secret",
       code.encoding.replacing(3, .bytes(Array(0..<16))), decodeCode)
-    let x25519 = try await backend.makeEncryptionKey(.x25519).publicKey
+    let x25519 = try await backend.restoredEncryptionKey(.x25519).publicKey
     try await samples.invalid("device-link-request", "link-request-x25519-recipient",
       request.encoding.replacing(3, .bytes(x25519.encoding)), decodeRequest)
     try await samples.invalid("device-link-request", "link-request-empty-label",
@@ -167,11 +168,11 @@ import Testing
           request: request, code: code, using: self.backend) { _, _ in }
       }
     }
-    let p256Grant = try DeviceLinkGrant(profile: approver.profile, domain: domain, seed: sealed)
+    let p256Grant = try DeviceLinkGrant(profile: approver.profile, domain: domain)
     let p256Response = try await DeviceLinkResponse.seal(p256Grant, as: ProfileRecord.self, for: p256Request,
       code: p256Code, using: backend) { _, _ in }
     try await samples.valid("device-link-response", "link-grant-p256-response", p256Response) {
-      _ = try await DeviceLinkResponse.open($0, as: ProfileRecord.self, recipientKey: recipient,
+      _ = try await DeviceLinkResponse.open($0, as: ProfileRecord.self, recipientKey: p256Recipient,
         request: p256Request, code: p256Code, using: self.backend) { _, _ in }
     }
     try await samples.invalid("device-link-grant", "link-grant-single-label-domain",

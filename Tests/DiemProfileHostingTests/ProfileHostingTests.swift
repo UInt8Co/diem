@@ -30,8 +30,8 @@ import Testing
   }
 
   func identity(_ names: [String], clock: TestBackend, lifetime: UInt64 = 1000) async throws -> TestIdentity {
-    try await TestIdentity(fields(names), identityKey: .generate(.ed25519, using: clock),
-      deviceKey: .generate(.ed25519, using: clock), profileLifetime: lifetime,
+    try await TestIdentity(fields(names), identityKey: .restored(.ed25519, using: clock),
+      deviceKey: .restored(.ed25519, using: clock), profileLifetime: lifetime,
       deviceLifetime: max(lifetime, DeviceCertificate.defaultLifetime), using: clock)
   }
 
@@ -226,7 +226,7 @@ import Testing
   @Test func generationCannotRollBack() async throws {
     let clock = TestBackend()
     var alice = try await identity(["alice"], clock: clock)
-    let extra = try await DevicePrivateKey.generate(.ed25519, using: clock)
+    let extra = try await DevicePrivateKey.restored(.ed25519, using: clock)
     try await alice.add(extra.publicKey)
     var oldGeneration = alice
     let current = try await alice.remove(extra.publicKey.id)
@@ -572,13 +572,13 @@ extension ProfileHostingTests {
   /// A stored head at revision 3 and generation 2, and a fresh revision-1, generation-1
   /// profile of the same identity that its floor refuses.
   func advancedAndFresh(clock: TestBackend) async throws -> (stored: ProfileRecord, fresh: ProfileRecord) {
-    let identityKey = try await IdentityPrivateKey.generate(.ed25519, using: clock)
+    let identityKey = try await IdentityPrivateKey.restored(.ed25519, using: clock)
     var alice = try await TestIdentity(fields(["alice"]), identityKey: identityKey,
-      deviceKey: .generate(.ed25519, using: clock), using: clock)
-    try await alice.add(DevicePrivateKey.generate(.ed25519, using: clock).publicKey)
+      deviceKey: .restored(.ed25519, using: clock), using: clock)
+    try await alice.add(DevicePrivateKey.restored(.ed25519, using: clock).publicKey)
     let stored = try await alice.renew()
     let fresh = try await TestIdentity(fields(["alice"]), identityKey: identityKey,
-      deviceKey: .generate(.ed25519, using: clock), using: clock).profile
+      deviceKey: .restored(.ed25519, using: clock), using: clock).profile
     return (stored, fresh)
   }
 
@@ -622,8 +622,8 @@ extension HostingReadPerfTests {
     let identity = try await TestIdentity(
       ProfileFields(domains: [try DomainName("alice.id.example")],
         applications: [ApplicationID("org.example.test"): .bytes([UInt8](repeating: 42, count: 100_000))]),
-      identityKey: .generate(.ed25519, using: clock),
-      deviceKey: .generate(.ed25519, using: clock), using: clock)
+      identityKey: .restored(.ed25519, using: clock),
+      deviceKey: .restored(.ed25519, using: clock), using: clock)
     let db = try await HostingDatabase(path: ":memory:")
     defer { await db.shutdown() }
     _ = try await db.publish(identity.profile, label: "alice", proof: nil,

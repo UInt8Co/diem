@@ -8,10 +8,10 @@ import Testing
 
   @Test func recoveryCertifiesANewDeviceAndPreservesTheProfileChain() async throws {
     let backend = SwiftCryptoBackend()
-    let root = try await IdentityPrivateKey(backend.makePrivateKey(.ed25519, for: .identity))
-    let original = try await DevicePrivateKey(backend.makePrivateKey(.ed25519, for: .device))
+    let root = try await IdentityPrivateKey(backend.restoredKey(.ed25519, for: .identity))
+    let original = try await DevicePrivateKey(backend.restoredKey(.ed25519, for: .device))
     let identity = try await TestIdentity(.data([1, 2, 3]), identityKey: root, deviceKey: original, using: backend)
-    let restoredDevice = try await DevicePrivateKey(backend.makePrivateKey(.p256, for: .device))
+    let restoredDevice = try await DevicePrivateKey(backend.restoredKey(.p256, for: .device))
     let recovered = try await TestIdentity.enrolling(restoredDevice, in: identity.profile,
       identityKey: root, using: backend)
     try await recovered.profile.verify(using: backend)
@@ -26,8 +26,8 @@ import Testing
   @Test func anUnrelatedRootCannotEnroll() async throws {
     let backend = SwiftCryptoBackend()
     let identity = try await TestIdentity(.data([4]), using: backend)
-    let root = try await IdentityPrivateKey(backend.makePrivateKey(.ed25519, for: .identity))
-    let device = try await DevicePrivateKey(backend.makePrivateKey(.p256, for: .device))
+    let root = try await IdentityPrivateKey(backend.restoredKey(.ed25519, for: .identity))
+    let device = try await DevicePrivateKey(backend.restoredKey(.p256, for: .device))
     await #expect(throws: DiemError.identityMismatch) {
       try await TestIdentity.enrolling(device, in: identity.profile, identityKey: root, using: backend)
     }
@@ -35,7 +35,7 @@ import Testing
 
   @Test func enrollmentRevokesDevicesAndPublishesContentInOneRevision() async throws {
     let (old, root, _) = try await fixture(count: 3)
-    let fresh = try await DevicePrivateKey.generate(.p256, using: backend)
+    let fresh = try await DevicePrivateKey.restored(.p256, using: backend)
     let removals = Set([old.devices[0].device.id, old.devices[1].device.id])
     backend.advance(by: DeviceCertificate.defaultLifetime + 1)
     let recovered = try await TestIdentity.enrolling(fresh, in: old, identityKey: root,
@@ -55,7 +55,7 @@ import Testing
 
   @Test func enrollmentPrunesBeforeAddingAtTheDeviceLimit() async throws {
     let (old, root, original) = try await fixture(count: ProfileRecord.maximumDevices)
-    let fresh = try await DevicePrivateKey.generate(.p256, using: backend)
+    let fresh = try await DevicePrivateKey.restored(.p256, using: backend)
     let next = try await old.enrolling(fresh, identityKey: root,
       removing: [original.publicKey.id], using: backend)
     try await next.verify(using: backend)
@@ -74,7 +74,7 @@ import Testing
 
   @Test func enrollmentRejectsInvalidRemovalsAndLifetimes() async throws {
     let (old, root, original) = try await fixture()
-    let fresh = try await DevicePrivateKey.generate(.p256, using: backend)
+    let fresh = try await DevicePrivateKey.restored(.p256, using: backend)
     await #expect(throws: DiemError.deviceNotListed) {
       try await old.enrolling(original, identityKey: root,
         removing: [fresh.publicKey.id], using: backend)
@@ -95,7 +95,7 @@ import Testing
 
   @Test func enrollmentVerifiesThePreviousProfile() async throws {
     let (old, root, _) = try await fixture()
-    let fresh = try await DevicePrivateKey.generate(.p256, using: backend)
+    let fresh = try await DevicePrivateKey.restored(.p256, using: backend)
     var signature = old.record.signedContent.signature
     signature[0] ^= 1
     var fields = try CBOR(decoding: old.encoding).recordValue(requiredKeys: 0..<5)
@@ -109,7 +109,7 @@ import Testing
 
   @Test func enrollmentRejectsVersionOverflow() async throws {
     let (lastRevision, root, _) = try await fixture(revision: UInt64(Int64.max))
-    let fresh = try await DevicePrivateKey.generate(.p256, using: backend)
+    let fresh = try await DevicePrivateKey.restored(.p256, using: backend)
     await #expect(throws: DiemError.invalidEncoding) {
       try await lastRevision.enrolling(fresh, identityKey: root, using: backend)
     }
@@ -125,14 +125,14 @@ import Testing
   private func fixture(count: Int = 1, generation: UInt64 = 1, revision: UInt64 = 1) async throws
     -> (ProfileRecord, IdentityPrivateKey, DevicePrivateKey)
   {
-    let root = try await IdentityPrivateKey.generate(.ed25519, using: backend)
-    let original = try await DevicePrivateKey.generate(.p256, using: backend)
+    let root = try await IdentityPrivateKey.restored(.ed25519, using: backend)
+    let original = try await DevicePrivateKey.restored(.p256, using: backend)
     let validity = try Validity(starting: backend.now, lifetime: DeviceCertificate.defaultLifetime)
     var certificates = [try await DeviceCertificate.issue(
       by: root, for: original.publicKey, generation: generation, validity: validity)]
     // Build one capacity fixture without publishing every intermediate device count.
     for _ in 1..<count {
-      let device = try await DevicePrivateKey.generate(.ed25519, using: backend)
+      let device = try await DevicePrivateKey.restored(.ed25519, using: backend)
       certificates.append(try await DeviceCertificate.issue(
         by: root, for: device.publicKey, generation: generation, validity: validity))
     }

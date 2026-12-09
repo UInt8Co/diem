@@ -70,7 +70,7 @@ import Testing
 
   @Test func addedDeviceSignsProfilesAndProofsWithoutTheIdentityKey() async throws {
     var owner = try await TestIdentity(.data([1]), using: backend)
-    let laptopKey = try await DevicePrivateKey.generate(.p256, using: backend)
+    let laptopKey = try await DevicePrivateKey.restored(.p256, using: backend)
     let added = try await owner.add(laptopKey.publicKey)
     #expect(added.devices.count == 2 && added.generation == 1)
 
@@ -195,7 +195,7 @@ import Testing
 
   @Test(arguments: [KeyProtection.hardware, .nonExportable])
   func protectedKeysCannotExport(protection: KeyProtection) async throws {
-    let software = try await backend.makePrivateKey(.p256, for: .identity)
+    let software = try await backend.restoredKey(.p256, for: .identity)
     let protected = PrivateKey(publicKey: software.publicKey,
       protection: protection, rawRepresentation: software.rawRepresentation,
       sign: { _ in throw DiemError.invalidKey })

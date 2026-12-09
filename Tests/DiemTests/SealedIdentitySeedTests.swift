@@ -9,12 +9,12 @@ import Testing
   func roundTripAndBinding(algorithm: PublicKey.Algorithm) async throws {
     let seed = try IdentitySeed.generate(using: backend)
     let identity = try await seed.identityKey(algorithm, using: backend).publicKey
-    let recipient = try await backend.makeEncryptionKey(.p256)
+    let recipient = try await backend.makeEncryptionKey()
     let sealed = try await seed.sealed(to: recipient.publicKey, identity: identity, using: backend)
     let decoded = try SealedIdentitySeed(encoding: sealed.encoding)
     #expect(decoded == sealed)
     #expect(try await decoded.open(with: recipient, using: backend).entropy == seed.entropy)
-    let wrongRecipient = try await backend.makeEncryptionKey(.p256)
+    let wrongRecipient = try await backend.makeEncryptionKey()
     await #expect(throws: DiemError.identityMismatch) {
       try await decoded.open(with: wrongRecipient, using: backend)
     }
@@ -42,6 +42,16 @@ import Testing
     let tampered = try SealedIdentitySeed(encoding: fields.value.encoded)
     await #expect(throws: (any Error).self) {
       try await tampered.open(with: recipient, using: backend)
+    }
+  }
+
+  @Test(arguments: [EncryptionPublicKey.Algorithm.p256, .x25519])
+  func sealingToALegacyRecipientIsRefused(algorithm: EncryptionPublicKey.Algorithm) async throws {
+    let seed = try IdentitySeed.generate(using: backend)
+    let identity = try await seed.identityKey(.mlDSA65, using: backend).publicKey
+    let recipient = try await backend.restoredEncryptionKey(algorithm)
+    await #expect(throws: DiemError.unsupportedAlgorithm) {
+      try await seed.sealed(to: recipient.publicKey, identity: identity, using: backend)
     }
   }
 }

@@ -11,6 +11,10 @@ public protocol CryptoBackend: Sendable {
 
   /// A new software signing key for `purpose`, or the one whose secret is
   /// `rawRepresentation`.
+  ///
+  /// A backend generates no key of a legacy algorithm (``PublicKey/Algorithm/isLegacy``) and
+  /// throws ``DiemError/unsupportedAlgorithm`` when `rawRepresentation` is `nil`; it still
+  /// restores one from its secret so stored identities can migrate.
   func makePrivateKey(
     _ algorithm: PublicKey.Algorithm, for purpose: PublicKey.Purpose,
     restoring rawRepresentation: [UInt8]?
@@ -25,6 +29,10 @@ public protocol CryptoBackend: Sendable {
     async throws -> Bool
 
   /// A new software encryption key, or the one whose secret is `rawRepresentation`.
+  ///
+  /// A backend generates no key of a legacy algorithm (``EncryptionPublicKey/Algorithm/isLegacy``)
+  /// and throws ``DiemError/unsupportedAlgorithm`` when `rawRepresentation` is `nil`; it still
+  /// restores one so what was sealed to it opens.
   func makeEncryptionKey(
     _ algorithm: EncryptionPublicKey.Algorithm, restoring rawRepresentation: [UInt8]?
   ) async throws -> EncryptionPrivateKey
@@ -35,17 +43,21 @@ public protocol CryptoBackend: Sendable {
 }
 
 extension CryptoBackend {
-  /// A new software signing key for `purpose`, ML-DSA-65 by default.
+  /// A new software signing key for `purpose`, ML-DSA-65 by default. A legacy algorithm
+  /// throws ``DiemError/unsupportedAlgorithm``.
   public func makePrivateKey(
     _ algorithm: PublicKey.Algorithm = .mlDSA65, for purpose: PublicKey.Purpose
   ) async throws -> PrivateKey {
-    try await makePrivateKey(algorithm, for: purpose, restoring: nil)
+    guard !algorithm.isLegacy else { throw DiemError.unsupportedAlgorithm }
+    return try await makePrivateKey(algorithm, for: purpose, restoring: nil)
   }
 
-  /// A new software encryption key, X-Wing by default.
+  /// A new software encryption key, X-Wing by default. A legacy algorithm throws
+  /// ``DiemError/unsupportedAlgorithm``.
   public func makeEncryptionKey(_ algorithm: EncryptionPublicKey.Algorithm = .xWing)
     async throws -> EncryptionPrivateKey
   {
-    try await makeEncryptionKey(algorithm, restoring: nil)
+    guard !algorithm.isLegacy else { throw DiemError.unsupportedAlgorithm }
+    return try await makeEncryptionKey(algorithm, restoring: nil)
   }
 }

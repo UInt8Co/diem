@@ -27,13 +27,13 @@ import Testing
   /// A P-256 identity with a P-256 device, like a WebCrypto or Secure Enclave signer.
   func p256Identity() async throws -> TestIdentity {
     try await TestIdentity(.data([1]),
-      identityKey: IdentityPrivateKey(backend.makePrivateKey(.p256, for: .identity)),
-      deviceKey: .generate(.p256, using: backend), using: backend)
+      identityKey: IdentityPrivateKey(backend.restoredKey(.p256, for: .identity)),
+      deviceKey: .restored(.p256, using: backend), using: backend)
   }
 
   @Test func signedMessagesTakeAnExplicitPolicy() async throws {
-    let key = try await backend.makePrivateKey(.p256, for: .device)
-    let other = try await backend.makePrivateKey(.p256, for: .device)
+    let key = try await backend.restoredKey(.p256, for: .device)
+    let other = try await backend.restoredKey(.p256, for: .device)
     let signed = try await SignedMessage(signing: Array("stored".utf8), with: key)
     let stored = try highS(signed)
     let encoding = stored.encoding
@@ -72,7 +72,7 @@ import Testing
     }
 
     // Other algorithms verify the same way under either policy.
-    let ed25519 = try await backend.makePrivateKey(.ed25519, for: .device)
+    let ed25519 = try await backend.restoredKey(.ed25519, for: .device)
     let message = try await SignedMessage(signing: [1], with: ed25519)
     try await message.verify(by: ed25519.publicKey, using: backend, policy: .stored)
     try await message.verify(by: ed25519.publicKey, using: backend, policy: .fresh)

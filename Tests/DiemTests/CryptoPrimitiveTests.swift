@@ -1,5 +1,6 @@
 @testable import Diem
 import DiemSwiftCrypto
+import DiemTesting
 import Testing
 
 @Suite struct CryptoPrimitiveTests {
@@ -46,9 +47,39 @@ import Testing
       #expect(restored.publicKey == key.publicKey && restored.protection == .software)
     }
     for algorithm in EncryptionPublicKey.Algorithm.allCases {
-      let key = try await backend.makeEncryptionKey(algorithm)
+      let key = try await backend.restoredEncryptionKey(algorithm)
       let restored = try await backend.makeEncryptionKey(algorithm, restoring: key.rawRepresentation)
       #expect(restored.publicKey == key.publicKey)
+    }
+  }
+
+  @Test func legacyKeysAreRestoredButNeverGenerated() async throws {
+    for algorithm in PublicKey.Algorithm.allCases where algorithm.isLegacy {
+      await #expect(throws: DiemError.unsupportedAlgorithm) {
+        try await backend.makePrivateKey(algorithm, for: .device)
+      }
+      await #expect(throws: DiemError.unsupportedAlgorithm) {
+        try await backend.makePrivateKey(algorithm, for: .device, restoring: nil)
+      }
+      await #expect(throws: DiemError.unsupportedAlgorithm) {
+        try await IdentityPrivateKey.generate(algorithm, using: backend)
+      }
+      await #expect(throws: DiemError.unsupportedAlgorithm) {
+        try await DevicePrivateKey.generate(algorithm, using: backend)
+      }
+      let key = try await backend.restoredKey(algorithm, for: .device)
+      let restored = try await backend.makePrivateKey(algorithm, for: .device, restoring: key.rawRepresentation)
+      try await SignedMessage(signing: [1], with: restored).verify(by: key.publicKey, using: backend)
+    }
+    for algorithm in EncryptionPublicKey.Algorithm.allCases where algorithm.isLegacy {
+      await #expect(throws: DiemError.unsupportedAlgorithm) { try await backend.makeEncryptionKey(algorithm) }
+      await #expect(throws: DiemError.unsupportedAlgorithm) {
+        try await backend.makeEncryptionKey(algorithm, restoring: nil)
+      }
+      let key = try await backend.restoredEncryptionKey(algorithm)
+      let restored = try await backend.makeEncryptionKey(algorithm, restoring: key.rawRepresentation)
+      let box = try await backend.seal([1, 2], to: key.publicKey, context: [3])
+      #expect(try await restored.open(box, context: [3]) == [1, 2])
     }
   }
 
@@ -60,14 +91,14 @@ import Testing
   }
 
   @Test func publicKeyEncodingIsPurposeAndAlgorithmQualified() async throws {
-    let key = try await backend.makePrivateKey(.ed25519, for: .device).publicKey
+    let key = try await backend.restoredKey(.ed25519, for: .device).publicKey
     #expect(try PublicKey(encoding: key.encoding) == key)
     #expect(key.id == Digest(hashing: key.encoding))
     // The same key material for another purpose is another key with another ID.
     let asIdentity = try PublicKey(
       purpose: .identity, algorithm: .ed25519, rawRepresentation: key.rawRepresentation)
     #expect(asIdentity != key && asIdentity.id != key.id)
-    let encryption = try await backend.makeEncryptionKey(.x25519).publicKey
+    let encryption = try await backend.restoredEncryptionKey(.x25519).publicKey
     // Same length, different role: the purpose and algorithm codes keep the roles apart.
     #expect(throws: DiemError.invalidKey) { try PublicKey(encoding: encryption.encoding) }
     #expect(throws: DiemError.invalidKey) { try EncryptionPublicKey(encoding: key.encoding) }
@@ -87,14 +118,14 @@ import Testing
 
   @Test(arguments: EncryptionPublicKey.Algorithm.allCases)
   func sealedBoxesOpenOnlyWithTheirContext(algorithm: EncryptionPublicKey.Algorithm) async throws {
-    let key = try await backend.makeEncryptionKey(algorithm)
+    let key = try await backend.restoredEncryptionKey(algorithm)
     let box = try await backend.seal([1, 2, 3], to: key.publicKey, context: [9])
     #expect(try await key.open(box, context: [9]) == [1, 2, 3])
     await #expect(throws: DiemError.decryptionFailed) { try await key.open(box, context: [8]) }
   }
 
   @Test func p256SignaturesEnforceCanonicalLowS() async throws {
-    let key = try await backend.makePrivateKey(.p256, for: .device)
+    let key = try await backend.restoredKey(.p256, for: .device)
     let message = Array("canonical-p256".utf8)
     for attempt in 0..<16 {
       let payload = message + [UInt8(attempt)]

@@ -92,9 +92,14 @@ public struct SealedIdentitySeed: Hashable, Sendable {
 
 extension IdentitySeed {
   /// This seed encrypted to `recipient`, bound to its derived identity.
+  ///
+  /// A legacy recipient (``EncryptionPublicKey/Algorithm/isLegacy``) throws
+  /// ``DiemError/unsupportedAlgorithm``; a seed already sealed to one still opens, so it
+  /// can be sealed again to a current key.
   public func sealed(
     to recipient: EncryptionPublicKey, identity: IdentityPublicKey, using backend: some CryptoBackend
   ) async throws -> SealedIdentitySeed {
+    guard !recipient.algorithm.isLegacy else { throw DiemError.unsupportedAlgorithm }
     _ = try await identityKey(matching: identity, using: backend)
     let context = SealedIdentitySeed.context(identityKey: identity, recipient: recipient)
     var rawEntropy = entropy
