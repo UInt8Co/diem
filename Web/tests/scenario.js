@@ -1,5 +1,5 @@
 import {createDiem} from '../dist/diem.js';
-import {exerciseHosting} from './hosting.js';
+import {exerciseHosting, exerciseTransfer} from './hosting.js';
 import {exerciseProfiles} from './profiles.js';
 import {exerciseSeeds} from './seeds.js';
 import {owner} from './signers.js';
@@ -32,6 +32,7 @@ export async function run({engine, realm}) {
   const base = {now: 1_800_000_000, domain: 'alice.example.org'};
   await exerciseProfiles({diem, check, rejects, alice, base});
   await exerciseHosting({diem, check, base, alice, bob});
+  await exerciseTransfer({diem, check, rejects, base});
   await exerciseSeeds({diem, check, rejects, base, absent, engine, realm});
   await exerciseSuccession({diem, check, rejects});
   await exerciseLinkCustody(diem, check, rejects, absent, {engine, realm});

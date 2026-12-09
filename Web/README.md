@@ -81,8 +81,8 @@ seed's ML-DSA-65 identity, rejects with `identityMismatch`.
 
 ## Profile hosting
 
-`hosting.policy(domain, transport?)` returns `{domain, apex, names?}`. `apex` is always
-boolean; `names` is present only for hosts serving child names and holds `labelPattern`,
+`hosting.policy(domain, transport?)` returns `{domain, apex, succession, names?}`. `apex`
+and `succession` are always boolean (`succession` says the host accepts transfers, below); `names` is present only for hosts serving child names and holds `labelPattern`,
 `maxClaimsPerIdentity`, `maxUpdatesPerIdentityPerHour`, `claimGraceAfterExpiry` and
 `proofOfWork: {algorithm, baseBits, bitsPerShorterCharacter, referenceLength}`.
 An apex-only policy is `{domain: 'id.example', apex: true}`.
@@ -128,6 +128,22 @@ if(policy.apex) {
   const bytes = await diem.hosting.profile('id.example', '@');
 }
 ```
+
+`hosting.transfer(domain, profile, succession, {proofs, solver, transport, via}?)` moves
+the names of an identity's predecessor to its successor, for example after
+`seeds.succession` (see [Identity succession](#identity-succession)): `profile` is the
+successor's signed profile and `succession` the encoded record, whose successor must be the
+profile's identity (`successionMismatch` otherwise). It is one request to a name the
+predecessor holds (`via`, defaulting like publication to the profile's first child name,
+then a listed apex), so the profile should list the names to keep. It rejects
+`successionUnsupported` without sending anything unless the policy's `succession` is true.
+Proofs and the solver apply to the profile's names the predecessor did not hold, and
+the result and retries are as for `publish`. The client does not verify the succession; the
+host does. Its refusals are `hostingProblem`s with the codes `invalid-succession`,
+`succession-closed` (a legacy predecessor from the legacy cutoff), `identity-succeeded` (the
+predecessor, once recorded, may not publish or transfer again, except by repeating the
+identical transfer) and `legacy-algorithm`. The protocol is described in the
+`DiemProfileHostingClient` documentation.
 
 For discovery, probe the profile's first domain for a valid policy with `apex: true`,
 then its parent for a policy with `names`, then use manual HTTPS publication. Unavailable,
@@ -260,7 +276,7 @@ declarations, the application compiles DiemWeb as a target of its own package (i
 `Sources/DiemWeb/bridge-js.config.json` exposes the types). Otherwise it maps DiemWeb's
 public Swift values into its own `@JS` structs. All `@JS` names share one JavaScript
 namespace, so the application must not reuse DiemWeb's exported names: the functions
-`hostingPolicy`, `hostingPlan`, `hostingPublish`, `hostingProfile`, `inspectDeviceLink`,
+`hostingPolicy`, `hostingPlan`, `hostingPublish`, `hostingTransfer`, `hostingProfile`, `inspectDeviceLink`,
 `beginDeviceLink`, `destroyDeviceLink` and `verifyIdentitySuccession`, and the structs
 `Hosting*Info`, `DeviceLinkInspection`, `DeviceLinkBeginning` and `IdentitySuccessionInfo`. The standalone executable
 (`Sources/DiemWebRuntime`) adds `verifyDiemProfile`, `openDiemDeviceLink`,

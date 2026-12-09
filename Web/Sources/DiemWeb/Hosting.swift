@@ -67,10 +67,11 @@ public struct BrowserHostingSolver: ProofOfWorkSolver, @unchecked Sendable {
 @JS public struct HostingPolicyInfo {
   public let domain: String
   public let apex: Bool
+  public let succession: Bool
   public let names: HostingNamesInfo?
 
-  public init(domain: String, apex: Bool, names: HostingNamesInfo?) {
-    self.domain = domain; self.apex = apex; self.names = names
+  public init(domain: String, apex: Bool, succession: Bool, names: HostingNamesInfo?) {
+    self.domain = domain; self.apex = apex; self.succession = succession; self.names = names
   }
 }
 
@@ -124,7 +125,8 @@ public struct BrowserHostingSolver: ProofOfWorkSolver, @unchecked Sendable {
         proofOfWork: HostingWorkInfo(algorithm: names.algorithm, baseBits: Double(names.baseBits),
           bitsPerShorterCharacter: Double(names.bitsPerShorterCharacter), referenceLength: Double(names.referenceLength)))
     }
-    return HostingPolicyInfo(domain: policy.domain.name, apex: policy.apex, names: names)
+    return HostingPolicyInfo(domain: policy.domain.name, apex: policy.apex,
+      succession: policy.succession, names: names)
   } catch { throw hostingError(error) }
 }
 
@@ -199,5 +201,45 @@ public struct BrowserHostingSolver: ProofOfWorkSolver, @unchecked Sendable {
     else if let label { target = label == "@" ? .apex : .name(label) }
     else { throw ProfileHostingError.invalidLabel("") }
     return try await host.profile(at: target)
+  } catch { throw hostingError(error) }
+}
+
+/// Moves the predecessor's names to the profile's identity in one request
+/// (`ProfileHostingClient.transfer`). `succession` is the encoded identity succession, which
+/// the host verifies. Resolves like a publication.
+@JS public func hostingTransfer(domain: String, encoding: [UInt8], succession: [UInt8], via: String?,
+  apex: Bool, proofs: [HostingProofInfo], solve: Bool, callbacks: JSObject)
+  async throws(JSException) -> HostingPublishedInfo {
+  do {
+    let maxBits = callbacks.maxBits.number.flatMap(Int.init(exactly:))
+      ?? ProofOfWorkPuzzle.defaultMaximumRequiredBits
+    let host = try ProfileHostingClient(domain: DomainName(domain),
+      http: BrowserHostingHTTP(callbacks: callbacks), maximumRequiredBits: maxBits)
+    let profile = try ProfileRecord(encoding: encoding)
+    let identitySuccession = try IdentitySuccession(encoding: succession)
+    let hosted = host.labels(in: profile)
+    var nonces: [String: [UInt8]] = [:]
+    for proof in proofs {
+      guard hosted.contains(proof.label), nonces[proof.label] == nil else { throw ProfileHostingError.invalidProof(proof.label) }
+      nonces[proof.label] = proof.nonce
+    }
+    // Like publication: the first child name in signed order, then a listed apex.
+    let target: HostingTarget
+    if apex { target = .apex }
+    else if let via { target = via == "@" ? .apex : .name(via) }
+    else if let first = hosted.first(where: { $0 != "@" }) ?? hosted.first { target = first == "@" ? .apex : .name(first) }
+    else { throw ProfileHostingError.noHostedName }
+    if solve {
+      try await host.transfer(profile, succession: identitySuccession, via: target, proofs: nonces,
+        solver: BrowserHostingSolver(callbacks: callbacks))
+    } else {
+      try await host.transfer(profile, succession: identitySuccession, via: target, proofs: nonces)
+    }
+    let domains = profile.domains.filter { name in
+      hosted.contains { label in
+        name.name == (label == "@" ? host.domain.name : label + "." + host.domain.name)
+      }
+    }.map { $0.name }
+    return HostingPublishedInfo(identity: profile.id.description, revision: String(profile.revision), domains: domains)
   } catch { throw hostingError(error) }
 }

@@ -68,13 +68,14 @@ for(const name of ['diem.js', 'device-link-worker.js', 'diem.wasm', 'diem.d.ts',
 // Budgets include recovery words, HPKE, Ed25519 public derivation and ML-DSA-65 (derivation,
 // signing and the one verification path, from @noble/post-quantum). Identity succession
 // (seeds.succession, verifyIdentitySuccession and its BridgeJS glue) and legacyCutoff take
-// diem.js from 140,739 to 143,566 bytes. The worker derives public identity keys when
+// diem.js from 140,739 to 143,566 bytes; hosting.transfer and the policy's `succession` take it to
+// 144,481. The worker derives public identity keys when
 // checking transferred seeds and covers device-link v2's X-Wing (ML-KEM-768 + X25519);
 // dropping the P-256 HPKE suite, now that links are X-Wing only, takes it from 163,780 to
 // 152,026 bytes, with a single @noble/curves and @noble/hashes (see pnpm-workspace.yaml).
 // Each budget is about 1% above the measured size.
 if(files['diem.wasm'].bytes > 480_000 || files['diem.wasm.br'].bytes > 170_000 ||
-  files['diem.js'].bytes > 145_000 || files['device-link-worker.js'].bytes > 153_600) {
+  files['diem.js'].bytes > 146_000 || files['device-link-worker.js'].bytes > 153_600) {
   throw new Error('Web artifact exceeds its size budget; inspect before releasing.');
 }
 const source = {repository: 'https://github.com/UInt8Co/diem',

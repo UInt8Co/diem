@@ -59,6 +59,8 @@ export type HostingSolver = (puzzle: HostingPuzzle) => Promise<Uint8Array | numb
 export type HostingTarget = string | {apex: true};
 export interface HostingPolicy {
   domain: string; apex: boolean;
+  /** Whether the host accepts `hosting.transfer`. */
+  succession: boolean;
   /** Present only when the host serves child names. */
   names?: HostingNamesPolicy;
 }
@@ -86,7 +88,8 @@ export interface HostingProblemError {
 export interface HostingClientError {
   type: 'invalidLabel' | 'nameTaken' | 'unsolvable' | 'invalidProof' | 'noHostedName'
     | 'hostNotListed' | 'domainMismatch' | 'publishedMismatch' | 'invalidResponse'
-    | 'unexpectedStatus' | 'tooLarge' | 'cancelled' | 'unsupportedAlgorithm';
+    | 'unexpectedStatus' | 'tooLarge' | 'cancelled' | 'unsupportedAlgorithm'
+    | 'successionUnsupported' | 'successionMismatch';
   /** Present for unexpectedStatus. */
   status?: number;
 }
@@ -155,6 +158,18 @@ export interface Hosting {
    * Retry an unanswered PUT with the same saved bytes. */
   publish(domain: string, profile: Uint8Array | number[], options?: {via?: HostingTarget;
     proofs?: Record<string, number[]>; solver?: HostingSolver;
+    transport?: HostingTransport; maxBits?: number}): Promise<HostingPublished>;
+  /** Publishes `profile`, the successor's, and moves the names of the predecessor in
+   * `succession` (an encoded identity succession, e.g. from `seeds.succession`) to it in one
+   * request at a name the predecessor holds (`via`, default the profile's first child name,
+   * then a listed apex). Rejects `successionUnsupported` before sending unless the host's
+   * policy has `succession`, and `successionMismatch` unless the succession's successor is
+   * the profile's identity. Proofs and solver as in `publish`, for the profile's new names.
+   * The host verifies the succession; its refusals are `hostingProblem`s with the codes
+   * `invalid-succession`, `succession-closed`, `identity-succeeded` and `legacy-algorithm`.
+   * Retrying an accepted transfer with the same bytes succeeds again. */
+  transfer(domain: string, profile: Uint8Array | number[], succession: Uint8Array | number[],
+    options?: {via?: HostingTarget; proofs?: Record<string, number[]>; solver?: HostingSolver;
     transport?: HostingTransport; maxBits?: number}): Promise<HostingPublished>;
 }
 

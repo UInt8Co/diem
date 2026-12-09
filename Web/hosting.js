@@ -87,7 +87,7 @@ export function fetchTransport({signal, timeout = 15_000} = {}) {
 }
 
 /** The hosting API over a runtime's BridgeJS exports (`hostingPolicy`, `hostingPlan`,
- * `hostingPublish`, `hostingProfile`). */
+ * `hostingPublish`, `hostingTransfer`, `hostingProfile`). */
 export function hosting(exports) {
   function callbacks(transport = fetchTransport(), solver, maxBits = defaultMaxBits) {
     if(typeof transport !== 'function' || solver !== undefined && typeof solver !== 'function') {
@@ -123,7 +123,7 @@ export function hosting(exports) {
     async policy(domain, transport) {
       domainName(domain);
       const policy = await exports.hostingPolicy(domain, callbacks(transport));
-      return {domain: policy.domain, apex: policy.apex, ...(policy.names == null ? {} : {names: policy.names})};
+      return {domain: policy.domain, apex: policy.apex, succession: policy.succession, ...(policy.names == null ? {} : {names: policy.names})};
     },
     async plan(domain, labels, identity, transport) {
       domainName(domain);
@@ -181,6 +181,18 @@ export function hosting(exports) {
       const labels = Object.keys(proofs);
       labelList(labels);
       return exports.hostingPublish(domain, bytes(profile, 'profile', cap), apexTarget(via) ? null : via ?? null, apexTarget(via),
+        labels.map(label => ({label, nonce: bytes(proofs[label], 'proof', 64)})),
+        solver !== undefined, callbacks(transport, solver, limit));
+    },
+    async transfer(domain, profile, succession, {via, proofs = {}, solver, transport, maxBits = defaultMaxBits} = {}) {
+      domainName(domain);
+      const limit = maxBitsOption(maxBits);
+      if(via !== undefined) targetOption(via);
+      if(!proofs || typeof proofs !== 'object' || Array.isArray(proofs)) throw new TypeError('Invalid proofs');
+      const labels = Object.keys(proofs);
+      labelList(labels);
+      return exports.hostingTransfer(domain, bytes(profile, 'profile', cap), bytes(succession, 'succession', cap),
+        apexTarget(via) ? null : via ?? null, apexTarget(via),
         labels.map(label => ({label, nonce: bytes(proofs[label], 'proof', 64)})),
         solver !== undefined, callbacks(transport, solver, limit));
     }

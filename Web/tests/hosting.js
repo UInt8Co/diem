@@ -19,26 +19,62 @@ async function solved(work, nonce) {
 }
 
 // Independent host wire implementation; no global fetch replacement.
-function fakeHost() {
-  const claims = new Map(), revisions = new Map(), requests = [];
-  const host = {requests, limited: false, alwaysProof: false, omitBits: false, zeroBits: false};
+function fakeHost(diem) {
+  const claims = new Map(), revisions = new Map(), requests = [], succeeded = new Map();
+  const host = {requests, claims, succeeded, succession: false, refusal: null, limited: false, alwaysProof: false, omitBits: false, zeroBits: false};
   function problem(code, status, labels = []) {
     return json({type: 'urn:diem:profile-hosting:' + code, title: code, status, detail: 'Refused',
       labels: labels.map(label => ({label, reason: code,
         ...(code === 'proof-required' && !host.omitBits ? {requiredBits: 4} : {})}))}, status,
       status === 429 ? {'rEtRy-AfTeR': '37'} : {});
   }
+  // A transfer on identity succession: the predecessor's names move to the successor at once.
+  async function transfer(request, label) {
+    if(host.refusal) return problem(host.refusal.code, host.refusal.status);
+    let body, info;
+    try {
+      body = decode(request.body);
+      info = await diem.verifyIdentitySuccession(body[2], {verify: diem.verify});
+    } catch { return problem('invalid-succession', 422); }
+    const content = fields(body[3]), id = hex(content[2]);
+    if(info.successor !== id) return problem('invalid-succession', 422);
+    const done = succeeded.get(info.predecessor);
+    if(done) return hex(done.body) === hex(request.body) ? done.response : problem('identity-succeeded', 409);
+    if(!claims.has(label) || hex(fields(claims.get(label))[2]) !== info.predecessor) return problem('invalid-succession', 422);
+    const names = content[9].filter(name => name.endsWith('.id.example')).map(name => name.slice(0, -11));
+    const holder = name => claims.has(name) ? hex(fields(claims.get(name))[2]) : null;
+    const taken = names.filter(name => holder(name) !== null && holder(name) !== id && holder(name) !== info.predecessor);
+    if(taken.length) return problem('name-taken', 409, taken);
+    const proofs = Object.fromEntries((request.headers['Diem-Hosting-Proof'] || '').split(', ').filter(Boolean).map(entry => {
+      const [name, nonce] = entry.split('=');
+      return [name, Array.from(atob(nonce.replaceAll('-', '+').replaceAll('_', '/')), char => char.charCodeAt(0))];
+    }));
+    const missing = [];
+    for(const name of names) {
+      if(holder(name) === null && !await solved(puzzle(name, content[2]), proofs[name] || [])) missing.push(name);
+    }
+    if(missing.length) return problem('proof-required', 403, missing);
+    for(const [name, profile] of claims) if([info.predecessor, id].includes(hex(fields(profile)[2]))) claims.delete(name);
+    for(const name of names) claims.set(name, body[3]);
+    revisions.set(id, body[3]);
+    const response = json({identity: base64(content[2]), revision: content[5],
+      domains: names.map(name => name + '.id.example')});
+    succeeded.set(info.predecessor, {body: request.body, response});
+    return response;
+  }
   host.transport = async request => {
     requests.push(request);
     const url = new URL(request.url), label = url.hostname.slice(0, -'.id.example'.length);
     if(url.hostname === 'id.example') {
-      if(url.pathname === '/.well-known/diem/hosting') return json(policy);
+      if(url.pathname === '/.well-known/diem/hosting') return json(host.succession ? {...policy, succession: true} : policy);
       const label = url.pathname.split('/').pop();
       return json({label, status: label === 'reserved' ? 'invalid' : claims.has(label) ? 'claimed' : 'available',
         ...(!host.omitBits ? {requiredBits: host.zeroBits ? 0 : 4} : {})});
     }
+    if(request.method === 'PUT' && url.pathname === '/.well-known/diem/hosting/succession') return transfer(request, label);
     if(request.method === 'GET') return claims.has(label) ? {status: 200, headers: {}, body: claims.get(label)} : json({}, 404);
     const content = fields(request.body), id = hex(content[2]), revision = BigInt(content[5]);
+    if(succeeded.has(id)) return problem('identity-succeeded', 409);
     const names = content[9].filter(name => name.endsWith('.id.example')).map(name => name.slice(0, -11));
     const published = () => ({status: 200, headers: {}, body: utf8(
       `{"identity":"${base64(content[2])}","revision":${revision},"domains":${JSON.stringify(names.map(name => name + '.id.example'))}}`)});
@@ -72,7 +108,7 @@ function fakeHost() {
 }
 
 export async function exerciseHosting({diem, check, base, alice, bob}) {
-  const hosting = diem.hosting, host = fakeHost(), transport = host.transport;
+  const hosting = diem.hosting, host = fakeHost(diem), transport = host.transport;
   // Each owner signs ever newer revisions of its profile with the listed domains.
   const revisions = new Map();
   const sign = (domains, owner = alice, extra = {}) => {
@@ -91,9 +127,9 @@ export async function exerciseHosting({diem, check, base, alice, bob}) {
     throw new Error(`Expected hosting rejection ${expected}`);
   };
   const childPolicy = await hosting.policy('id.example', transport);
-  check(!childPolicy.apex && childPolicy.names.proofOfWork.baseBits === 4, 'Child-only hosting policy');
+  check(!childPolicy.apex && childPolicy.succession === false && childPolicy.names.proofOfWork.baseBits === 4, 'Child-only hosting policy');
   const apexPolicy = await hosting.policy('id.example', async() => json({domain: 'id.example', apex: true}));
-  check(apexPolicy.apex === true && !('names' in apexPolicy) && !('labelPattern' in apexPolicy), 'Apex-only policy shape');
+  check(apexPolicy.apex === true && apexPolicy.succession === false && !('names' in apexPolicy) && !('labelPattern' in apexPolicy), 'Apex-only policy shape');
   const bothPolicy = await hosting.policy('id.example', async() => json({...policy, apex: true}));
   check(bothPolicy.apex && bothPolicy.names.maxClaimsPerIdentity === 3, 'Combined policy');
   await reject(() => hosting.policy('id.example', async() => json({domain: 'id.example', apex: true, labelPattern: '.*'})), 'invalidResponse');
@@ -295,4 +331,99 @@ export async function exerciseHosting({diem, check, base, alice, bob}) {
   check((await hosting.policy('id.example', transport)).domain === 'id.example', 'Runtime works after aborted Swift HTTP continuation');
   const privacy = JSON.parse(new TextDecoder().decode((await fetcher(request('privacy'))).body));
   check(!privacy.cookie && !privacy.referer, 'Fetch omits credentials and referrer');
+}
+
+const fromHex = text => new Uint8Array(text.match(/../g).map(pair => parseInt(pair, 16)));
+
+/** Transfers on identity succession against the independent host, which verifies the
+ * succession with diem.verifyIdentitySuccession and implements finality and the cutoff. */
+export async function exerciseTransfer({diem, check, rejects, base}) {
+  const hosting = diem.hosting, host = fakeHost(diem), transport = host.transport;
+  const fixture = await (await fetch('/vectors/identity-succession.json')).json();
+  const vector = fixture.vectors.find(entry => entry.name === 'seed-ed25519-to-mlDSA65');
+  const entropy = fromHex(vector.entropy);
+  const legacy = await diem.seeds.identity(entropy, fromHex(vector.predecessorKey));
+  const {record, successor} = await diem.seeds.succession(entropy, fromHex(vector.predecessorKey));
+  const legacyDevice = await diem.deviceKeys.generate(), nextDevice = await diem.deviceKeys.generate();
+  const sign = (identity, device, domains, revision = 1) => signProfile({identity, devices: [device], domains,
+    notBefore: base.now, revision, previous: revision === 1 ? new Uint8Array() : new Uint8Array(32).fill(revision)});
+  const reject = async(action, expected) => {
+    try { await action(); } catch(error) {
+      check(error?.type === expected, `Transfer rejection: expected ${expected}, got ${error?.type || error?.message || error}`);
+      return error;
+    }
+    throw new Error(`Expected transfer rejection ${expected}`);
+  };
+  const puts = () => host.requests.filter(request => request.method === 'PUT');
+  const old = await sign(legacy, legacyDevice, ['legacy.id.example']);
+  const next = await sign(successor, nextDevice, ['legacy.id.example', 'extra.id.example']);
+
+  // Hosts that do not list succession are not sent a transfer.
+  check((await hosting.policy('id.example', transport)).succession === false, 'Policy without succession');
+  await hosting.publish('id.example', old, {via: 'legacy', transport, solver: work => hosting.solve(work)});
+  const published = puts().length;
+  await reject(() => hosting.transfer('id.example', next, record, {transport}), 'successionUnsupported');
+  check(puts().length === published, 'Unsupported transfer sends nothing');
+  host.succession = true;
+  check((await hosting.policy('id.example', transport)).succession === true, 'Policy with succession');
+  const other = await sign(successor, nextDevice, ['legacy.id.example'], 2);
+  await reject(() => hosting.transfer('id.example', old, record, {transport}), 'successionMismatch');
+  check(puts().length === published, 'Mismatched succession sends nothing');
+  for(const bad of [[], [1, 2, 3]]) await reject(() => hosting.transfer('id.example', next, bad, {transport}), 'invalidResponse');
+  await rejects(() => hosting.transfer('id.example', next, 'text', {transport}));
+  await rejects(() => hosting.transfer('id.example', next, record, {via: 'BAD', transport}));
+  await rejects(() => hosting.transfer('id.example', next, record, {proofs: {extra: 1}, transport}));
+
+  // Refusals reach JavaScript as hostingProblem objects with the new codes.
+  for(const [code, status] of [['invalid-succession', 422], ['succession-closed', 403],
+    ['identity-succeeded', 409], ['legacy-algorithm', 422]]) {
+    host.refusal = {code, status};
+    const error = await reject(() => hosting.transfer('id.example', next, record, {transport}), 'hostingProblem');
+    check(error.code === code && error.status === status && error.detail === 'Refused', `Transfer problem ${code}`);
+  }
+  host.refusal = null;
+  const unknown = fakeHost(diem);
+  unknown.succession = true;
+  const absent = await reject(() => hosting.transfer('id.example', next, record, {transport: unknown.transport}), 'hostingProblem');
+  check(absent.code === 'invalid-succession' && absent.status === 422, 'Predecessor without a profile');
+  const forged = record.slice();
+  forged[forged.length - 1] ^= 1;
+  const bad = await reject(() => hosting.transfer('id.example', next, forged, {transport}), 'hostingProblem');
+  check(bad.code === 'invalid-succession', 'Host refuses an altered succession');
+
+  // The transfer needs a proof for the successor's new name; the solver answers it once.
+  const before = puts().length, solvedLabels = [];
+  const missing = await reject(() => hosting.transfer('id.example', next, record, {transport}), 'hostingProblem');
+  check(missing.code === 'proof-required' && missing.labels[0].label === 'extra', 'Transfer proof-required refusal');
+  const receipt = await hosting.transfer('id.example', next, record, {transport, solver: async work => {
+    solvedLabels.push(work.label); return hosting.solve(work);
+  }});
+  const sent = puts().slice(before);
+  check(sent.length === 3 && solvedLabels.join() === 'extra' &&
+    sent.every(request => request.url === 'https://legacy.id.example/.well-known/diem/hosting/succession') &&
+    sent[2].headers['Diem-Hosting-Proof'].startsWith('extra=') && !sent[0].headers['Diem-Hosting-Proof'], 'Transfer URL, proof retry and header');
+  const body = decode(sent[2].body);
+  check(hex(body[2]) === hex(record) && hex(body[3]) === hex(next) && body[0] === 'Diem/hosting-succession', 'Transfer body carries the succession and profile');
+  check(receipt.identity === successor.id && receipt.revision === '1' &&
+    receipt.domains.join() === 'legacy.id.example,extra.id.example', 'Transfer receipt');
+  check(hex(await hosting.profile('id.example', 'legacy', transport)) === hex(next) &&
+    hex(await hosting.profile('id.example', 'extra', transport)) === hex(next), 'Names now serve the successor profile');
+
+  // Repeating the identical request returns the same receipt; the predecessor is final.
+  const again = await hosting.transfer('id.example', next, record, {transport});
+  check(JSON.stringify(again) === JSON.stringify(receipt), 'Identical transfer repeats the receipt');
+  const republished = await sign(legacy, legacyDevice, ['legacy.id.example'], 2);
+  const final = await reject(() => hosting.publish('id.example', republished, {via: 'legacy', transport}), 'hostingProblem');
+  check(final.code === 'identity-succeeded' && final.status === 409, 'Recorded predecessor cannot publish again');
+  const second = await reject(() => hosting.transfer('id.example', other, record, {transport}), 'hostingProblem');
+  check(second.code === 'identity-succeeded', 'A different transfer by a recorded predecessor is refused');
+  // The apex route.
+  const apexRequests = [];
+  await reject(() => hosting.transfer('id.example', next, record, {via: '@', transport: async request => {
+    apexRequests.push(request);
+    return request.method === 'GET' ? json({...policy, apex: true, succession: true}) :
+      json({type: 'urn:diem:profile-hosting:invalid-succession', title: 'Refused', status: 422, detail: 'Refused'}, 422);
+  }}), 'hostingProblem');
+  check(apexRequests.at(-1).url === 'https://id.example/.well-known/diem/hosting/succession', 'Apex transfer URL');
+  successor.signer.destroy?.();
 }
