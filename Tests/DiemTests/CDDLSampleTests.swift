@@ -1,4 +1,5 @@
 @testable import Diem
+import DiemProfileHostingClient
 import DiemTesting
 import Foundation
 import Testing
@@ -141,6 +142,28 @@ import Testing
     try await samples.invalid("device-certificate", "succession-as-certificate", succession.encoding) {
       _ = try DeviceCertificate(encoding: $0)
     }
+
+    // Hosting transfers: an Ed25519 identity's names move to its ML-DSA-65 successor.
+    let decodeTransfer: ([UInt8]) throws -> Void = { _ = try HostingSuccession(encoding: $0) }
+    let successorIdentity = try await TestIdentity(fields, identityKey: successor,
+      deviceKey: .generate(using: backend), using: backend)
+    let transfer = try HostingSuccession(succession: succession, profile: successorIdentity.profile)
+    try await samples.valid("hosting-succession", "hosting-succession", transfer.encoding) {
+      try await HostingSuccession(encoding: $0).verify(using: self.backend)
+    }
+    try await samples.valid("hosting-succession", "hosting-succession-extensions",
+      transfer.encoding.replacing(4, .text("future")).replacing(application: .test, .unsigned(1)),
+      decodeTransfer)
+    try await samples.invalid("hosting-succession", "hosting-succession-mistagged",
+      transfer.encoding.replacing(0, .text("Diem/identity-succession")), decodeTransfer)
+    try await samples.invalid("hosting-succession", "hosting-succession-version-2",
+      transfer.encoding.replacing(1, .unsigned(2)), decodeTransfer)
+    try await samples.invalid("hosting-succession", "hosting-succession-without-profile",
+      transfer.encoding.replacing(3, nil), decodeTransfer)
+    try await samples.invalid("hosting-succession", "hosting-succession-profile-as-succession",
+      transfer.encoding.replacing(2, .bytes(successorIdentity.profile.encoding)), decodeTransfer)
+    try await samples.invalid("hosting-succession", "succession-as-hosting-succession",
+      succession.encoding, decodeTransfer)
 
     // Identity seeds.
     for algorithm in [PublicKey.Algorithm.ed25519, .mlDSA65] {

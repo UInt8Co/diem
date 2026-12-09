@@ -157,6 +157,12 @@ public struct ProfileHostingClient<HTTP: HostingHTTPClient>: Sendable {
     return "https://" + authority.name + "/.well-known/diem/profile.cbor"
   }
 
+  /// The transfer route of a child name or this host's apex.
+  func transferURL(_ target: HostingTarget) throws(ProfileHostingError) -> String {
+    let authority = try target.hostedDomain(at: domain)
+    return "https://" + authority.name + "/.well-known/diem/hosting/succession"
+  }
+
   func send(_ request: HostingHTTPRequest) async throws -> HostingHTTPResponse {
     try checkHostingCancellation()
     let response = try await http.send(request)

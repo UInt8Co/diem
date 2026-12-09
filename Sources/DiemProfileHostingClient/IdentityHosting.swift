@@ -36,6 +36,22 @@ extension ProfileHostingClient {
   }
 }
 
+extension ProfileHostingClient {
+  /// Transfers a prepared successor profile with its proofs
+  /// (``transfer(_:succession:via:proofs:solver:)``), retrying once on proof-required. A
+  /// nil `via` selects the profile's first child name here, then a listed apex; the
+  /// predecessor must hold that name.
+  public func transfer<Profile>(_ publication: HostingPublication<Profile>,
+    succession: IdentitySuccession, solver: some ProofOfWorkSolver
+  ) async throws {
+    guard let target = publication.via ?? preferredTarget(in: publication.profile) else {
+      throw ProfileHostingError.noHostedName
+    }
+    try await transfer(publication.profile, succession: succession, via: target,
+      proofs: publication.proofs, solver: solver)
+  }
+}
+
 extension Identity where Profile: DomainNamedProfile {
   /// Plans and proves added wire labels (child labels or `@` for the apex), then signs
   /// the next revision listing their domains. Existing

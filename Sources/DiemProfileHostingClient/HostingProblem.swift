@@ -4,6 +4,16 @@ public struct HostingProblem: Error, Sendable, Equatable {
   public enum Code: Sendable, Equatable {
     case invalidProfile, hostNotListed, invalidLabel, tooManyClaims, proofRequired
     case nameTaken, staleRevision, rateLimited, tooLarge, busy
+    /// 422: an undecodable or unverifiable transfer, a legacy successor, a successor that is
+    /// not the profile's key, or a predecessor with no live profile at the request's name.
+    case invalidSuccession
+    /// 403: a transfer from a legacy predecessor at or after ``Diem/LegacyCutoff``.
+    case successionClosed
+    /// 409: a publication or transfer by an identity this host recorded as a predecessor.
+    case identitySucceeded
+    /// 422: from ``Diem/LegacyCutoff``, a publication or transfer whose identity key or
+    /// signing device key is legacy.
+    case legacyAlgorithm
     case unknown(String)
 
     /// The `<code>` in `urn:diem:profile-hosting:<code>`.
@@ -19,6 +29,10 @@ public struct HostingProblem: Error, Sendable, Equatable {
       case .rateLimited: "rate-limited"
       case .tooLarge: "too-large"
       case .busy: "busy"
+      case .invalidSuccession: "invalid-succession"
+      case .successionClosed: "succession-closed"
+      case .identitySucceeded: "identity-succeeded"
+      case .legacyAlgorithm: "legacy-algorithm"
       case .unknown(let value): value
       }
     }
@@ -35,6 +49,10 @@ public struct HostingProblem: Error, Sendable, Equatable {
       case "rate-limited": self = .rateLimited
       case "too-large": self = .tooLarge
       case "busy": self = .busy
+      case "invalid-succession": self = .invalidSuccession
+      case "succession-closed": self = .successionClosed
+      case "identity-succeeded": self = .identitySucceeded
+      case "legacy-algorithm": self = .legacyAlgorithm
       default: self = .unknown(value)
       }
     }
@@ -121,6 +139,10 @@ public enum ProfileHostingError: Error, Sendable, Equatable {
   case tooLarge
   case domainsMismatch
   case publishedMismatch
+  /// The host's policy does not list `"succession": true`, so it accepts no transfer.
+  case successionUnsupported
+  /// The succession's successor is not the transferred profile's identity key.
+  case successionMismatch
   case problem(HostingProblem)
 }
 

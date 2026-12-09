@@ -55,6 +55,8 @@ public func hostingError(_ error: any Error) -> JSException {
     case .hostNotListed: code = "hostNotListed"
     case .tooLarge: code = "tooLarge"
     case .publishedMismatch: code = "publishedMismatch"
+    case .successionUnsupported: code = "successionUnsupported"
+    case .successionMismatch: code = "successionMismatch"
     case .problem(let value): code = "hostingProblem"; problem = value
     }
   }
