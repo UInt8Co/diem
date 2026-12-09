@@ -27,6 +27,32 @@ public final class XWingHPKEVectors {
         throw new AssertionError("Corrupted X-Wing box or transplanted context accepted");
       } catch (GeneralSecurityException expected) { }
     }
+    // The Android sealing path: the Swift-sealed vector opens through a seed wrapped and
+    // unwrapped with a software AES-256-GCM key (the Keystore key's stand-in).
+    javax.crypto.KeyGenerator aes = javax.crypto.KeyGenerator.getInstance("AES");
+    aes.init(256);
+    javax.crypto.SecretKey wrapKey = aes.generateKey();
+    byte[] blob = SealedSeed.wrap(wrapKey, v[0], v[1], null);
+    if (blob.length != SealedSeed.BLOB_BYTES || !Arrays.equals(v[1], SealedSeed.publicKey(blob))) {
+      throw new AssertionError("Wrapped seed layout mismatch");
+    }
+    byte[] unwrapped = SealedSeed.unwrap(wrapKey, blob, null);
+    if (!Arrays.equals(v[5], XWingHPKE.open(unwrapped, v[2], v[3], v[4]))) {
+      throw new AssertionError("Wrapped seed did not open the Swift vector");
+    }
+    Arrays.fill(unwrapped, (byte) 0);
+    for (int index : new int[] {0, 1215, 1216, 1227, 1228, blob.length - 1}) {
+      byte[] bad = blob.clone();
+      bad[index] ^= 1;
+      try {
+        SealedSeed.unwrap(wrapKey, bad, null);
+        throw new AssertionError("Tampered wrapped seed accepted at " + index);
+      } catch (GeneralSecurityException expected) { }
+    }
+    try {
+      SealedSeed.unwrap(aes.generateKey(), blob, null);
+      throw new AssertionError("Wrapped seed opened with another key");
+    } catch (GeneralSecurityException expected) { }
     // Local seal/open round-trip and low-order X25519 rejection.
     try (XWingHPKE.KeyPair pair = XWingHPKE.generateKeyPair()) {
       byte[] context = new byte[] {1, 2, 3, 4};

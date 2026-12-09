@@ -1,124 +1,257 @@
 package org.diem.crypto;
 
-import android.os.Build;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyInfo;
 import android.security.keystore.KeyProperties;
-import java.math.BigInteger;
 import java.security.GeneralSecurityException;
+import java.security.InvalidAlgorithmParameterException;
 import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
+import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
+import java.security.ProviderException;
 import java.security.PublicKey;
+import java.security.SecureRandom;
 import java.security.Signature;
+import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.util.Arrays;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.SecretKeyFactory;
 
-/** Separate signing and ECDH aliases generated on their destination device.
- * Requires Android 12/API 31 for PURPOSE_AGREE_KEY. No silent software fallback. */
+/** Device keys generated on their destination device: a signing alias ({@code prefix.sign}) and
+ * an AES-256-GCM sealing alias ({@code prefix.seal}) that wraps an X-Wing seed.
+ *
+ * <p>Signing is ML-DSA-65 (Diem code 5) when the Keystore offers it (Android 17, KeyMint 5 or
+ * later), otherwise hardware P-384 (code 7). Legacy P-256 signing aliases (code 2) and legacy
+ * P-256 {@code prefix.wrap} aliases can still be restored and used, never created.
+ * No silent software fallback: a key the Keystore reports at {@code SECURITY_LEVEL_SOFTWARE} is
+ * deleted and generation throws, and a StrongBox request that cannot be met throws instead of
+ * falling back to the TEE. */
 public final class AndroidDeviceKeys {
   public enum Protection { SOFTWARE, TRUSTED_ENVIRONMENT, STRONGBOX }
-  private final PrivateKey signing, wrapping;
-  private final PublicKey signingPublic, wrappingPublic;
-  public final Protection signingProtection, wrappingProtection;
+  private static final int MAX_MESSAGE = 262144;
+  private final PrivateKey signing;
+  private final PublicKey signingPublic;
+  private final int algorithm;
+  private final PrivateKey legacyWrapping;       // P-256, restore-only; null when absent
+  private final PublicKey legacyWrappingPublic;
+  private final SecretKey sealing;               // null when restored without a wrapped seed
+  private final byte[] wrappedSeed;
+  private final SealedSeed.Authorizer authorizer;
+  public final Protection signingProtection;
+  /** Protection of the legacy P-256 {@code .wrap} alias, or null when there is none. */
+  public final Protection wrappingProtection;
+  /** Protection of the AES sealing key, or null when restored without a wrapped seed. */
+  public final Protection sealingProtection;
 
-  private AndroidDeviceKeys(String prefix) throws GeneralSecurityException {
-    KeyStore store = KeyStore.getInstance("AndroidKeyStore");
-    try { store.load(null); } catch (Exception e) { throw new GeneralSecurityException(e); }
+  private AndroidDeviceKeys(String prefix, byte[] wrappedSeed, SealedSeed.Authorizer authorizer)
+      throws GeneralSecurityException {
+    KeyStore store = loadStore();
     signing = (PrivateKey) store.getKey(prefix + ".sign", null);
-    wrapping = (PrivateKey) store.getKey(prefix + ".wrap", null);
-    if (signing == null || wrapping == null) throw new GeneralSecurityException("Missing device keys");
+    if (signing == null) throw new GeneralSecurityException("Missing device keys");
     signingPublic = store.getCertificate(prefix + ".sign").getPublicKey();
-    wrappingPublic = store.getCertificate(prefix + ".wrap").getPublicKey();
+    algorithm = algorithm(signingPublic);
     signingProtection = protection(signing);
-    wrappingProtection = protection(wrapping);
+    legacyWrapping = (PrivateKey) store.getKey(prefix + ".wrap", null);
+    if (legacyWrapping != null) {
+      legacyWrappingPublic = store.getCertificate(prefix + ".wrap").getPublicKey();
+      wrappingProtection = protection(legacyWrapping);
+    } else {
+      legacyWrappingPublic = null;
+      wrappingProtection = null;
+    }
+    if (wrappedSeed != null) {
+      SealedSeed.publicKey(wrappedSeed); // length check
+      sealing = (SecretKey) store.getKey(prefix + ".seal", null);
+      if (sealing == null) throw new GeneralSecurityException("Missing sealing key");
+      sealingProtection = protection(sealing);
+      this.wrappedSeed = wrappedSeed.clone();
+    } else {
+      sealing = null;
+      sealingProtection = null;
+      this.wrappedSeed = null;
+    }
+    this.authorizer = authorizer;
+    if (legacyWrapping == null && sealing == null) throw new GeneralSecurityException("Missing device keys");
   }
 
+  /** Restores a legacy device whose encryption alias is the P-256 {@code prefix.wrap}. */
   public static AndroidDeviceKeys restore(String prefix) throws GeneralSecurityException {
-    return new AndroidDeviceKeys(prefix);
+    AndroidDeviceKeys keys = new AndroidDeviceKeys(prefix, null, null);
+    if (keys.legacyWrapping == null) throw new GeneralSecurityException("Missing device keys");
+    return keys;
   }
+  /** Restores a device generated by {@link #generate}; {@code wrappedSeed} is what it returned. */
+  public static AndroidDeviceKeys restore(String prefix, byte[] wrappedSeed) throws GeneralSecurityException {
+    return restore(prefix, wrappedSeed, null);
+  }
+  /** As {@link #restore(String, byte[])}; {@code authorizer} authorizes sealing-key operations
+   * when the key requires per-operation user authentication. */
+  public static AndroidDeviceKeys restore(String prefix, byte[] wrappedSeed, SealedSeed.Authorizer authorizer)
+      throws GeneralSecurityException {
+    if (wrappedSeed == null) throw new GeneralSecurityException("Missing wrapped seed");
+    return new AndroidDeviceKeys(prefix, wrappedSeed, authorizer);
+  }
+
   public static AndroidDeviceKeys generate(String prefix, boolean strongBox, boolean userAuthentication)
       throws GeneralSecurityException {
-    if (Build.VERSION.SDK_INT < 31) throw new GeneralSecurityException("ECDH requires API 31");
+    return generate(prefix, strongBox, userAuthentication, null);
+  }
+  /** Creates the signing and sealing aliases; read the wrapped seed from {@link #wrappedSeed()}
+   * and keep it with the alias prefix. A key requiring per-operation authentication needs an
+   * {@code authorizer} (the wrap is itself a key operation). */
+  public static AndroidDeviceKeys generate(String prefix, boolean strongBox, boolean userAuthentication,
+      SealedSeed.Authorizer authorizer) throws GeneralSecurityException {
     if (prefix.isEmpty() || prefix.length() > 128) throw new GeneralSecurityException("Invalid alias");
-    KeyStore store = KeyStore.getInstance("AndroidKeyStore");
-    try { store.load(null); } catch (Exception e) { throw new GeneralSecurityException(e); }
-    if (store.containsAlias(prefix + ".sign") || store.containsAlias(prefix + ".wrap")) {
+    KeyStore store = loadStore();
+    if (store.containsAlias(prefix + ".sign") || store.containsAlias(prefix + ".seal")
+        || store.containsAlias(prefix + ".wrap")) {
       throw new GeneralSecurityException("Device aliases already exist");
     }
+    byte[] seed = new byte[XWingHPKE.SEED_BYTES];
     try {
-      generateKey(prefix + ".sign", KeyProperties.PURPOSE_SIGN, strongBox, userAuthentication);
-      generateKey(prefix + ".wrap", KeyProperties.PURPOSE_AGREE_KEY, strongBox, userAuthentication);
-      return new AndroidDeviceKeys(prefix);
+      generateSigningKey(store, prefix + ".sign", strongBox, userAuthentication);
+      generateSealingKey(prefix + ".seal", strongBox, userAuthentication);
+      SecretKey seal = (SecretKey) store.getKey(prefix + ".seal", null);
+      new SecureRandom().nextBytes(seed);
+      byte[] publicKey = XWingHPKE.publicKeyFromSeed(seed);
+      byte[] wrapped = SealedSeed.wrap(seal, seed, publicKey, authorizer);
+      AndroidDeviceKeys keys = new AndroidDeviceKeys(prefix, wrapped, authorizer);
+      if (keys.signingProtection == Protection.SOFTWARE || keys.sealingProtection == Protection.SOFTWARE) {
+        throw new GeneralSecurityException("Keystore generated a software key");
+      }
+      return keys;
     } catch (GeneralSecurityException | RuntimeException e) {
-      store.deleteEntry(prefix + ".sign"); store.deleteEntry(prefix + ".wrap");
+      store.deleteEntry(prefix + ".sign"); store.deleteEntry(prefix + ".seal");
       throw e;
+    } finally {
+      Arrays.fill(seed, (byte) 0);
     }
   }
-  private static void generateKey(String alias, int purpose, boolean strongBox, boolean auth)
+
+  private static KeyStore loadStore() throws GeneralSecurityException {
+    KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+    try { store.load(null); } catch (Exception e) { throw new GeneralSecurityException(e); }
+    return store;
+  }
+
+  /** ML-DSA-65 when the Keystore offers it, otherwise P-384; never P-256. The StrongBox flag is
+   * kept on every attempt, so an unsatisfiable StrongBox request throws. */
+  private static void generateSigningKey(KeyStore store, String alias, boolean strongBox, boolean auth)
       throws GeneralSecurityException {
-    KeyPairGenerator generator = KeyPairGenerator.getInstance("EC", "AndroidKeyStore");
-    KeyGenParameterSpec.Builder spec = new KeyGenParameterSpec.Builder(alias, purpose)
-        .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+    try {
+      KeyPairGenerator generator = KeyPairGenerator.getInstance(
+          KeyProperties.KEY_ALGORITHM_ML_DSA_65, "AndroidKeyStore");
+      generator.initialize(signingSpec(alias, strongBox, auth).build());
+      generator.generateKeyPair();
+      return;
+    } catch (NoSuchAlgorithmException | InvalidAlgorithmParameterException | ProviderException e) {
+      // This Keystore or its KeyMint cannot make ML-DSA-65 (or StrongBox cannot): try P-384.
+      store.deleteEntry(alias);
+    }
+    KeyPairGenerator generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");
+    generator.initialize(signingSpec(alias, strongBox, auth)
+        .setAlgorithmParameterSpec(new ECGenParameterSpec("secp384r1"))
+        .setDigests(KeyProperties.DIGEST_SHA384).build());
+    generator.generateKeyPair();
+  }
+  private static KeyGenParameterSpec.Builder signingSpec(String alias, boolean strongBox, boolean auth) {
+    KeyGenParameterSpec.Builder spec = new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
         .setIsStrongBoxBacked(strongBox).setUserAuthenticationRequired(auth);
-    if (purpose == KeyProperties.PURPOSE_SIGN) spec.setDigests(KeyProperties.DIGEST_SHA256);
     if (auth) spec.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG);
-    generator.initialize(spec.build()); generator.generateKeyPair();
+    return spec;
+  }
+  private static void generateSealingKey(String alias, boolean strongBox, boolean auth)
+      throws GeneralSecurityException {
+    KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+    KeyGenParameterSpec.Builder spec = new KeyGenParameterSpec.Builder(alias,
+        KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+        .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+        .setIsStrongBoxBacked(strongBox).setUserAuthenticationRequired(auth);
+    if (auth) spec.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG);
+    generator.init(spec.build());
+    generator.generateKey();
+  }
+
+  private static int algorithm(PublicKey key) throws GeneralSecurityException {
+    if (key instanceof ECPublicKey) return SigningCodec.ecAlgorithm((ECPublicKey) key);
+    SigningCodec.mlDsa65PublicKey(key.getEncoded()); // throws unless ML-DSA-65
+    return SigningCodec.ML_DSA_65;
   }
   private static Protection protection(PrivateKey key) throws GeneralSecurityException {
-    KeyInfo info = KeyFactory.getInstance(key.getAlgorithm(), "AndroidKeyStore").getKeySpec(key, KeyInfo.class);
+    return protection(KeyFactory.getInstance(key.getAlgorithm(), "AndroidKeyStore").getKeySpec(key, KeyInfo.class));
+  }
+  private static Protection protection(SecretKey key) throws GeneralSecurityException {
+    return protection((KeyInfo) SecretKeyFactory.getInstance(key.getAlgorithm(), "AndroidKeyStore")
+        .getKeySpec(key, KeyInfo.class));
+  }
+  private static Protection protection(KeyInfo info) {
     switch (info.getSecurityLevel()) {
       case KeyProperties.SECURITY_LEVEL_STRONGBOX: return Protection.STRONGBOX;
       case KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT: return Protection.TRUSTED_ENVIRONMENT;
       default: return Protection.SOFTWARE;
     }
   }
-  public byte[] signingPublicKey() throws GeneralSecurityException { return P256HPKE.encodePublicKey(signingPublic); }
-  public byte[] wrappingPublicKey() throws GeneralSecurityException { return P256HPKE.encodePublicKey(wrappingPublic); }
+
+  /** Diem signing algorithm code: 5 (ML-DSA-65), 7 (P-384) or 2 (legacy P-256). */
+  public int signingAlgorithm() { return algorithm; }
+
+  /** 1,952 raw bytes (ML-DSA-65), or the 97-byte (P-384) or 65-byte (P-256) SEC1 point. */
+  public byte[] signingPublicKey() throws GeneralSecurityException {
+    if (algorithm == SigningCodec.ML_DSA_65) return SigningCodec.mlDsa65PublicKey(signingPublic.getEncoded());
+    return SigningCodec.ecPublicKey((ECPublicKey) signingPublic, algorithm);
+  }
+  /** The legacy P-256 encryption key, for a device restored with a {@code .wrap} alias. */
+  public byte[] wrappingPublicKey() throws GeneralSecurityException {
+    if (legacyWrappingPublic == null) throw new GeneralSecurityException("No legacy wrapping key");
+    return P256HPKE.encodePublicKey(legacyWrappingPublic);
+  }
+  /** The 1,216-byte X-Wing public key; present when a wrapped seed is held. */
+  public byte[] sealingPublicKey() throws GeneralSecurityException {
+    if (wrappedSeed == null) throw new GeneralSecurityException("No X-Wing sealing key");
+    return SealedSeed.publicKey(wrappedSeed);
+  }
+  /** What the application persists next to the alias prefix. */
+  public byte[] wrappedSeed() throws GeneralSecurityException {
+    if (wrappedSeed == null) throw new GeneralSecurityException("No X-Wing sealing key");
+    return wrappedSeed.clone();
+  }
+
   public byte[] sign(byte[] message) throws GeneralSecurityException {
-    if (message.length > 262144) throw new GeneralSecurityException("Message limit");
-    Signature signer = Signature.getInstance("SHA256withECDSA");
+    if (message.length > MAX_MESSAGE) throw new GeneralSecurityException("Message limit");
+    if (algorithm == SigningCodec.ML_DSA_65) {
+      Signature signer = Signature.getInstance("ML-DSA-65"); // empty context: none is set
+      signer.initSign(signing); signer.update(message);
+      byte[] signature = signer.sign();
+      if (signature.length != SigningCodec.ML_DSA_65_SIGNATURE_BYTES) {
+        throw new GeneralSecurityException("ML-DSA-65 signature length");
+      }
+      return signature;
+    }
+    Signature signer = Signature.getInstance(algorithm == SigningCodec.P384 ? "SHA384withECDSA" : "SHA256withECDSA");
     signer.initSign(signing); signer.update(message);
-    return p1363(signer.sign());
+    return SigningCodec.p1363(signer.sign(), algorithm);
   }
+
+  /** Opens an X-Wing box (1,120-byte encapsulation) or a legacy P-256 box (65 bytes). */
   public byte[] open(byte[] encapsulatedKey, byte[] ciphertext, byte[] context) throws GeneralSecurityException {
-    return P256HPKE.open(wrapping, wrappingPublic, encapsulatedKey, ciphertext, context);
-  }
-  private static byte[] p1363(byte[] der) throws GeneralSecurityException {
-    if (der.length < 8 || der.length > 72 || der[0] != 0x30 || (der[1] & 255) != der.length - 2) {
-      throw new GeneralSecurityException("ECDSA signature encoding");
-    }
-    byte[] raw = new byte[64]; int p = 2;
-    for (int offset = 0; offset < 64; offset += 32) {
-      if (p + 2 > der.length || der[p++] != 2) throw new GeneralSecurityException("ECDSA integer");
-      int count = der[p++] & 255;
-      if (count == 0 || count > 33 || p + count > der.length || (der[p] & 128) != 0) {
-        throw new GeneralSecurityException("ECDSA integer length");
+    if (encapsulatedKey != null && encapsulatedKey.length == XWingHPKE.ENC_BYTES) {
+      if (sealing == null) throw new GeneralSecurityException("No X-Wing sealing key");
+      byte[] seed = SealedSeed.unwrap(sealing, wrappedSeed, authorizer);
+      try {
+        return XWingHPKE.open(seed, encapsulatedKey, ciphertext, context);
+      } finally {
+        Arrays.fill(seed, (byte) 0);
       }
-      if (count > 1 && der[p] == 0) {
-        if ((der[p + 1] & 128) == 0) throw new GeneralSecurityException("Nonminimal ECDSA integer");
-        p++; count--;
-      }
-      if (count > 32) throw new GeneralSecurityException("ECDSA overflow");
-      System.arraycopy(der, p, raw, offset + 32 - count, count); p += count;
     }
-    if (p != der.length) throw new GeneralSecurityException("Trailing ECDSA bytes");
-    // Enforce canonical low-S (1 <= r < n, 1 <= s <= n/2) to prevent signature malleability.
-    BigInteger r = new BigInteger(1, Arrays.copyOfRange(raw, 0, 32));
-    BigInteger s = new BigInteger(1, Arrays.copyOfRange(raw, 32, 64));
-    if (r.signum() <= 0 || r.compareTo(P256HPKE.P256_N) >= 0
-        || s.signum() <= 0 || s.compareTo(P256HPKE.P256_N) >= 0) {
-      throw new GeneralSecurityException("ECDSA scalar out of range");
+    if (encapsulatedKey != null && encapsulatedKey.length == 65) {
+      if (legacyWrapping == null) throw new GeneralSecurityException("No legacy P-256 key");
+      return P256HPKE.open(legacyWrapping, legacyWrappingPublic, encapsulatedKey, ciphertext, context);
     }
-    if (s.compareTo(P256HPKE.P256_HALF_N) > 0) {
-      s = P256HPKE.P256_N.subtract(s);
-      byte[] sBytes = s.toByteArray();
-      int start = sBytes.length == 33 && sBytes[0] == 0 ? 1 : 0;
-      int len = sBytes.length - start;
-      Arrays.fill(raw, 32, 64, (byte) 0);
-      System.arraycopy(sBytes, start, raw, 64 - len, len);
-    }
-    return raw;
+    throw new GeneralSecurityException("Unsupported encapsulated key length");
   }
 }
