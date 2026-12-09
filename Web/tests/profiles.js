@@ -13,9 +13,9 @@ export async function exerciseProfiles({diem, check, rejects, alice, base}) {
     }
     throw new Error(`Expected ${message} rejection`);
   };
-  // Diem's committed cross-language vectors (Ed25519 and P-256), with one application field.
+  // Diem's committed cross-language vectors (ML-DSA-65, Ed25519 and P-256), with one application field.
   const fixture = await (await fetch('/vectors/diem-v5.json')).json();
-  for(const vector of fixture.vectors.filter(vector => vector.algorithm === 1 || vector.algorithm === 2)) {
+  for(const vector of fixture.vectors) {
     const info = await diem.verifyProfile(fromHex(vector.profile), fixture.now, verifier);
     check(info.id === vector.identityID && info.signer === vector.deviceID && info.generation === '1' &&
       info.revision === '1' && info.notBefore === String(fixture.now) && !info.lapsed, `Vector ${vector.algorithm} facts`);
@@ -32,6 +32,25 @@ export async function exerciseProfiles({diem, check, rejects, alice, base}) {
     }
   }
   check(fixture.vectors.some(vector => vector.highS), 'High-S stored profile vector');
+  check(fixture.vectors.some(vector => vector.algorithm === 5), 'ML-DSA-65 profile vector');
+  // ML-DSA-65 verification refuses a corrupted vector signature.
+  const mlDSA = fixture.vectors.find(vector => vector.algorithm === 5);
+  const tampered = fromHex(mlDSA.contentSignature); tampered[0] ^= 1;
+  check(await diem.verify(fromHex(mlDSA.deviceKey).slice(-1952), fromHex(mlDSA.contentMessage), fromHex(mlDSA.contentSignature)) &&
+    !await diem.verify(fromHex(mlDSA.deviceKey).slice(-1952), fromHex(mlDSA.contentMessage), tampered), 'ML-DSA-65 vector signature verifies exactly');
+
+  // A P-384 device under an ML-DSA-65 identity, signing low-S in every browser.
+  const pair = await crypto.subtle.generateKey({name: 'ECDSA', namedCurve: 'P-384'}, false, ['sign']);
+  const p384 = {privateKey: pair.privateKey, publicKey: new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey))};
+  const p384Profile = await signProfile({identity: alice.identity, devices: [p384], domains: ['p384.example'], notBefore: base.now});
+  const p384Info = await diem.verifyProfile(p384Profile, base.now, verifier);
+  check(p384Info.id === alice.identity.id && decode(p384Info.devices[0].key)[3] === 7, 'P-384 device profile verifies');
+  const highS = decode(p384Profile), signed = decode(highS[4]);
+  const s = signed[1].slice(48), n = fromHex('ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973');
+  let borrow = 0;
+  for(let i = 47; i >= 0; i--) { const d = n[i] - s[i] - borrow; signed[1][48 + i] = d & 0xff; borrow = d < 0 ? 1 : 0; }
+  highS[4] = new Uint8Array(encode(signed));
+  await rejectsWith(() => diem.verifyProfile(encode(highS), base.now, verifier), 'invalidSignature');
 
   // Independently signed profiles: several applications, a P-256 signer and lapse boundaries.
   const second = await diem.deviceKeys.generate();

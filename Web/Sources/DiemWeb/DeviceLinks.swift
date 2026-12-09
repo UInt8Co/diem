@@ -23,15 +23,15 @@ public enum WebDeviceLink {
     return (code, try DeviceLinkRequest(encoding: request))
   }
 
-  /// Requests a link for the backend's P-256 device with a fresh ephemeral HPKE recipient
-  /// (X-Wing preferred, falling back to P-256 only if X-Wing is unavailable).
+  /// Requests a link for the backend's device (its algorithm from the key's length) with a
+  /// fresh ephemeral X-Wing HPKE recipient. The joining device verifies every signing algorithm.
   public static func begin(label: String, crypto: JSObject) async throws -> DeviceLinkBeginning {
     let backend = BrowserBackend(now: 0, crypto: crypto)
-    let device = try DevicePublicKey(PublicKey(purpose: .device, algorithm: .p256,
-      rawRepresentation: bytes(crypto.publicKey!("device"))))
+    let device = try DevicePublicKey(PublicKey(purpose: .device,
+      algorithm: backend.signingAlgorithm(role: "device"), rawRepresentation: bytes(crypto.publicKey!("device"))))
     let recipient = try await DeviceLinkRequest.makeRecipientKey(using: backend)
     let request = try DeviceLinkRequest(device: device, recipient: recipient.publicKey,
-      label: label, verifies: [.ed25519, .p256])
+      label: label, verifies: [.ed25519, .p256, .mlDSA65, .p384])
     let code = try DeviceLinkCode(request: request, using: backend)
     let session = Digest(hashing: backend.randomBytes(count: 32)).description
     sessions[session] = Session(request: request, code: code, recipient: recipient, backend: backend)

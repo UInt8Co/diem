@@ -64,7 +64,7 @@ try {
       console.log(`PASS ${engine.name()} profiles/hosting/custody ${shared ? 'SharedWorker' : 'DedicatedWorker'}`);
     }
     const persistence = engine === webkit ? 'IndexedDB persistence in Window and DedicatedWorker, SharedWorker DataCloneError canary and in-memory custody' : 'IndexedDB persistence in all realms';
-    console.log(`PASS ${engine.name()} Window, DedicatedWorker and SharedWorker: profile verification of Diem's vectors and independently signed profiles, lapse reporting and application fields, profile hosting, PoW, cancellation and transport bounds, seed custody and recovery, non-extractable P-256 signing, ${persistence}, device-link round trips and rejection.`);
+    console.log(`PASS ${engine.name()} Window, DedicatedWorker and SharedWorker: profile verification of Diem's vectors and independently signed profiles, lapse reporting and application fields, profile hosting, PoW, cancellation and transport bounds, ML-DSA-65 seed identities (legacy Ed25519 restore), non-extractable ML-DSA-65 or P-384 devices signing low-S and stored P-256 devices, ${persistence}, device-link round trips and rejection.`);
     await (await import('./tests/device-link-runner.mjs')).runDeviceLinkTests(page, engine.name());
     await browser.close(); browser = undefined;
   }

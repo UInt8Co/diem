@@ -55,7 +55,7 @@ async function crossOriginLink(browser, engine) {
       } finally { URL.createObjectURL = create; URL.revokeObjectURL = revoke; }
     }, runtime);
     assert.equal(result.label, 'CDN desktop');
-    assert.deepEqual(result.verifies, [1, 2]);
+    assert.deepEqual(result.verifies, [1, 2, 5, 7]);
     assert.ok(result.bytes > 0);
     assert.equal(result.created.length, 1);
     assert.ok(result.created[0].startsWith('blob:https://diem-page.example/'));

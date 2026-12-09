@@ -31,7 +31,7 @@ async function linkCustody(diem, check, rejects, absent, context) {
     try {
       check(Object.keys(begun.session).join() === 'destroy', 'Link handle exposes no private keys');
       const inspected = await diem.deviceLink.inspect(begun.parameter, begun.request);
-      check(decode(inspected.device)[3] === 2 && inspected.verifies.join() === '1,2', 'Joining device is P-256 and verifies both algorithms');
+      check([5, 7].includes(decode(inspected.device)[3]) && inspected.verifies.join() === '1,2,5,7', 'Joining device is ML-DSA-65 or P-384 and verifies every algorithm');
       const input = {code: begun.parameter, request: begun.request, profile: await profileFor([]), domain};
       await rejects(() => diem.deviceLink.respond(input)); // The profile must certify the new key.
       // The fixture signer certifies the joining device from its public key alone.
@@ -50,7 +50,7 @@ async function linkCustody(diem, check, rejects, absent, context) {
       check(JSON.stringify(Array.from(opened.device.publicKey)) === JSON.stringify(Array.from(joining.publicKey)), 'Returned signer matches requested device');
       if(transfer) check(opened.seed.every((v, i) => v === owner.seed[i]), 'Grant transfers the root entropy');
       const persisted = await storedCustody(opened.seed ?? new Uint8Array(32), opened.device, check, context);
-      const linked = signers(undefined, persisted);
+      const linked = signers(undefined, persisted, diem.verify);
       const message = new Uint8Array([4, 5, 6]);
       check(await linked.verify(persisted.publicKey, message, await linked.sign('device', message)), 'Custodied joining signer signs');
       if(transfer) {
