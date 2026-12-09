@@ -21,6 +21,20 @@ import Testing
     }
   }
 
+  @Test func replacesAnML_DSAKeyWithAnML_DSAKey() async throws {
+    let old = try await IdentityPrivateKey.generate(using: backend)
+    let new = try await IdentityPrivateKey.generate(using: backend)
+    #expect(old.publicKey.key.algorithm == .mlDSA65)
+    let succession = try await IdentitySuccession(from: old, to: new)
+    // Two public keys and two signatures: more than the old 8,192-byte limit.
+    #expect(succession.encoding.count > 8_192)
+    #expect(succession.encoding.count <= IdentitySuccession.maximumBytes)
+    try await succession.verify(using: backend)
+    let decoded = try await IdentitySuccession(verifying: succession.encoding, using: backend)
+    #expect(decoded == succession)
+    #expect(decoded.encoding == succession.encoding)
+  }
+
   @Test func keepsUnknownFields() async throws {
     let succession = try await IdentitySuccession(
       from: .restored(.ed25519, using: backend), to: .generate(using: backend))

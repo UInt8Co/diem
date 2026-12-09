@@ -183,8 +183,8 @@ An identity ID is the digest of its key, so a new key is a new identity. An
 ``IdentitySuccession`` states that one identity key (the predecessor) is replaced by
 another (the successor): the statement `{0:"Diem/identity-succession",1:1,2:predecessor,3:successor}`
 is signed by both keys, and the envelope carries the statement's exact bytes and the two
-signatures. It is at most 8,192 bytes, which holds an Ed25519 or P-384 predecessor with an
-ML-DSA-65 successor. Verification requires two identity keys with different material, a
+signatures. It is at most 16,384 bytes, which holds any predecessor, including an
+ML-DSA-65 one (about 10.6 KB), with an ML-DSA-65 successor. Verification requires two identity keys with different material, a
 successor whose algorithm is not legacy, and both signatures under
 ``SignaturePolicy/fresh``; a recorded succession keeps verifying the same way later. The
 tag separates the statement from `Diem/device`, the only other message an identity key

@@ -211,7 +211,7 @@ device-certificate-message = {
 ; ---------------------------------------------------------------------------------------
 
 ; A statement, signed by both identity keys, that `successor` replaces `predecessor`.
-; At most 8,192 bytes. Verified with the fresh policy: both signatures are low-S.
+; At most 16,384 bytes. Verified with the fresh policy: both signatures are low-S.
 ; Verification also requires two different keys and a successor whose algorithm is not
 ; legacy (not Ed25519 or P-256). The record proves only that both keys signed; the
 ; application decides who may accept it.

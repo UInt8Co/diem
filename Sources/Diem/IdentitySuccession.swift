@@ -22,7 +22,7 @@ public struct IdentitySuccession: Hashable, Sendable {
   public static let cborKeySuccessor: UInt64 = 3
 
   /// The largest encoding a succession may have.
-  public static let maximumBytes = 8_192
+  public static let maximumBytes = 16_384
 
   static let tag = CBOR.text("Diem/identity-succession")
   static let version: UInt64 = 1
