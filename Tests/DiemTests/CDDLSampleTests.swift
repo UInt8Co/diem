@@ -102,6 +102,46 @@ import Testing
     try await samples.invalid("proof", "proof-no-application",
       proofMessage { try $0.replacing(application: .test, nil) }, decodeProof)
 
+    // Identity successions: from each identity algorithm to ML-DSA-65.
+    let decodeSuccession: ([UInt8]) throws -> Void = { _ = try IdentitySuccession(encoding: $0) }
+    let successor = try await IdentityPrivateKey.generate(using: backend)
+    var successions: [IdentitySuccession] = []
+    for algorithm in PublicKey.Algorithm.allCases where algorithm != .mlDSA65 {
+      let succession = try await IdentitySuccession(
+        from: .restored(algorithm, using: backend), to: successor)
+      successions.append(succession)
+      try await samples.valid("identity-succession", "\(algorithm)-succession", succession.encoding) {
+        _ = try await IdentitySuccession(verifying: $0, using: self.backend)
+      }
+      try await samples.valid("identity-succession-statement", "\(algorithm)-succession-statement",
+        succession.statement) { _ in }
+    }
+    let succession = successions[0]
+    func statement(_ edit: ([UInt8]) throws -> [UInt8]) throws -> [UInt8] {
+      try succession.encoding.replacing(0, .bytes(edit(succession.statement)))
+    }
+    try await samples.valid("identity-succession", "succession-extensions",
+      succession.encoding.replacing(3, .text("future")).replacing(application: .test, .unsigned(1)),
+      decodeSuccession)
+    try await samples.valid("identity-succession", "succession-statement-extensions",
+      statement { try $0.replacing(4, .null).replacing(application: .test, .unsigned(1)) }, decodeSuccession)
+    try await samples.invalid("identity-succession", "succession-without-successor-signature",
+      succession.encoding.replacing(2, nil), decodeSuccession)
+    try await samples.invalid("identity-succession", "certificate-as-succession",
+      identities[0].profile.devices[0].encoding, decodeSuccession)
+    try await samples.invalid("identity-succession", "succession-mistagged",
+      statement { try $0.replacing(0, .text("Diem/device")) }, decodeSuccession)
+    try await samples.invalid("identity-succession", "succession-version-2",
+      statement { try $0.replacing(1, .unsigned(2)) }, decodeSuccession)
+    try await samples.invalid("identity-succession", "succession-without-successor",
+      statement { try $0.replacing(3, nil) }, decodeSuccession)
+    try await samples.invalid("identity-succession", "succession-device-key-successor",
+      statement { try $0.replacing(3, .bytes(identities[0].deviceKey.publicKey.key.encoding)) },
+      decodeSuccession)
+    try await samples.invalid("device-certificate", "succession-as-certificate", succession.encoding) {
+      _ = try DeviceCertificate(encoding: $0)
+    }
+
     // Identity seeds.
     for algorithm in [PublicKey.Algorithm.ed25519, .mlDSA65] {
       try await samples.valid("identity-seed-info", "\(algorithm)-seed-info", IdentitySeed.derivationInfo(for: algorithm)) { _ in }

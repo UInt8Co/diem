@@ -35,6 +35,7 @@ diem-record =
   public-key /
   encryption-public-key /
   signed-message /
+  identity-succession /
   profile /
   profile-fields /
   proof /
@@ -88,7 +89,7 @@ positive-int64 = 1..9223372036854775807
 ; ---------------------------------------------------------------------------------------
 
 ; Every key serves one purpose, which its encoding names, so its ID differs per purpose.
-key-purpose-identity = 1     ; certifies an identity's devices; signs nothing else
+key-purpose-identity = 1     ; certifies an identity's devices and signs successions
 key-purpose-device = 2       ; signs profile content and proofs
 key-purpose-encryption = 3   ; HPKE recipient
 signing-key-purpose = key-purpose-identity / key-purpose-device
@@ -202,6 +203,32 @@ device-certificate-message = {
   5: unix-time,                    ; notBefore
   6: unix-time,                    ; expiresAt: after notBefore, exclusive
   diem-extensions<6>,
+  application-fields,
+}
+
+; ---------------------------------------------------------------------------------------
+; Identity successions — Sources/Diem/IdentitySuccession.swift
+; ---------------------------------------------------------------------------------------
+
+; A statement, signed by both identity keys, that `successor` replaces `predecessor`.
+; At most 8,192 bytes. Verified with the fresh policy: both signatures are low-S.
+; Verification also requires two different keys and a successor whose algorithm is not
+; legacy (not Ed25519 or P-256). The record proves only that both keys signed; the
+; application decides who may accept it.
+identity-succession = {
+  0: bstr .cbor identity-succession-statement,   ; the exact bytes both keys sign
+  1: bstr,                         ; the predecessor's signature
+  2: bstr,                         ; the successor's signature
+  diem-extensions<2>,
+  application-fields,
+}
+
+identity-succession-statement = {
+  0: "Diem/identity-succession",
+  1: 1,
+  2: bstr .cbor identity-public-key,   ; predecessor
+  3: bstr .cbor identity-public-key,   ; successor: other key material, not a legacy algorithm
+  diem-extensions<3>,
   application-fields,
 }
 

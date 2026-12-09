@@ -39,7 +39,7 @@ public struct PublicKey: Hashable, Sendable {
   /// A key serves exactly one purpose. Its ``PublicKey/encoding`` and ``PublicKey/id`` name
   /// the purpose, so records accept a key only in the role its purpose allows.
   public enum Purpose: UInt64, Hashable, Sendable, CaseIterable {
-    /// Certifies an identity's devices.
+    /// Certifies an identity's devices and signs ``IdentitySuccession``s.
     case identity = 1
     /// Signs profile content and proofs for the identities that certify it.
     case device = 2

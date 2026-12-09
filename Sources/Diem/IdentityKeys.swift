@@ -15,7 +15,8 @@ public struct IdentityPublicKey: Hashable, Sendable {
   public var id: Digest { key.id }
 }
 
-/// The private key of an identity. It certifies devices and signs nothing else.
+/// The private key of an identity. It certifies devices and signs successions
+/// (``IdentitySuccession``), and nothing else.
 public struct IdentityPrivateKey: Sendable {
   let key: PrivateKey
 

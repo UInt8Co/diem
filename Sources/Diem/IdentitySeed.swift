@@ -134,6 +134,20 @@ public struct IdentitySeed: Sendable {
     return key
   }
 
+  /// The succession from `predecessor` to this seed's ML-DSA-65 identity, and that key.
+  ///
+  /// `predecessor` must be the seed's identity of its algorithm
+  /// (``identityKey(matching:using:)``): another identity throws
+  /// ``DiemError/identityMismatch``, as does the seed's own ML-DSA-65 identity, which cannot
+  /// succeed itself.
+  public func succession(of predecessor: IdentityPublicKey, using backend: some CryptoBackend)
+    async throws -> (succession: IdentitySuccession, successor: IdentityPrivateKey)
+  {
+    let old = try await identityKey(matching: predecessor, using: backend)
+    let new = try await identityKey(.mlDSA65, using: backend)
+    return (try await IdentitySuccession(from: old, to: new), new)
+  }
+
   /// Lowercase ASCII words of `phrase`, split at whitespace.
   private static func words(in phrase: String) -> [[UInt8]] {
     var words: [[UInt8]] = []

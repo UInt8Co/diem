@@ -26,8 +26,8 @@ key that is not a valid ID, is ``DiemError/invalidEncoding``. Required keys and 
 checked; unknown integer keys and every application field are accepted and retained when
 a record is re-encoded. Applications write their fields in profile content, proofs and
 device-link grants; other records only accept and retain them. Records with outer
-envelopes (``SignedMessage``, ``DeviceCertificate``, ``Profile``, ``Proof``, and
-``SealedIdentitySeed``) expose `checksum`, a SHA-256 ``Digest`` of their authenticated
+envelopes (``SignedMessage``, ``DeviceCertificate``, ``IdentitySuccession``, ``Profile``,
+``Proof``, and ``SealedIdentitySeed``) expose `checksum`, a SHA-256 ``Digest`` of their authenticated
 fields and signatures that excludes unauthenticated outer envelope extension fields.
 ``CBOR/Record`` is the same shape for an application's own records. Tuple
 encodings are not accepted, so identities and stored profiles require fresh state.
@@ -83,7 +83,7 @@ revision only once it is durable. ``BasicIdentity`` adopts each revision it publ
 ### Keys
 
 Every key serves one purpose, named in its encoding and therefore in its ID: an identity
-key only certifies devices, a device key only signs profile content and proofs, and an
+key only certifies devices and signs successions (``IdentitySuccession``), a device key only signs profile content and proofs, and an
 encryption key only opens what is sealed to it. Records accept a key only in the role its
 ``PublicKey/Purpose`` allows, and an identity refuses a device whose key material is its
 own identity key.
@@ -177,6 +177,31 @@ protection, such as non-extractable WebCrypto keys and software keys whose secre
 platform key store wraps; ``KeyProtection/hardware`` is for hardware stores such as the
 Secure Enclave, whatever the curve.
 
+## Replacing an identity key
+
+An identity ID is the digest of its key, so a new key is a new identity. An
+``IdentitySuccession`` states that one identity key (the predecessor) is replaced by
+another (the successor): the statement `{0:"Diem/identity-succession",1:1,2:predecessor,3:successor}`
+is signed by both keys, and the envelope carries the statement's exact bytes and the two
+signatures. It is at most 8,192 bytes, which holds an Ed25519 or P-384 predecessor with an
+ML-DSA-65 successor. Verification requires two identity keys with different material, a
+successor whose algorithm is not legacy, and both signatures under
+``SignaturePolicy/fresh``; a recorded succession keeps verifying the same way later. The
+tag separates the statement from `Diem/device`, the only other message an identity key
+signs, so neither record's signature can be taken for the other.
+
+`IdentitySeed.succession(of:using:)` moves a seed-derived legacy identity to the seed's
+ML-DSA-65 identity: it derives both keys, checks the predecessor, signs the succession and
+returns it with the successor key, which then certifies a new device for the successor's
+first profile.
+
+The record proves only that both keys signed. It does not prove that they share a seed,
+and once the predecessor's algorithm is broken its signature proves nothing. A succession
+therefore carries no authority of its own, whatever kind of identity it names: the
+application decides who may accept it, through which channel (a home server, a hosting
+service, a profile field) and until when, for example refusing legacy predecessors from
+``LegacyCutoff``. Diem applies no time rule to it.
+
 ## Linking a device
 
 A new device joins an identity by QR code without the identity key leaving the approving
@@ -250,6 +275,7 @@ the verified profile and the grant, and runs before any seed is opened.
 - ``DevicePrivateKey``
 - ``IdentitySeed``
 - ``SealedIdentitySeed``
+- ``IdentitySuccession``
 
 ### Cryptographic primitives
 
