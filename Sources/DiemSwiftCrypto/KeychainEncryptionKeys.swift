@@ -23,7 +23,7 @@
       guard #available(macOS 26, iOS 26, watchOS 26, tvOS 26, visionOS 26, *) else {
         throw DiemError.unsupportedAlgorithm
       }
-      let key = XWingMLKEM768X25519.PrivateKey()
+      let key = try XWingMLKEM768X25519.PrivateKey()
       var seed = key.seedRepresentation
       defer { KeychainXWingItem.wipe(&seed) }
       let item = KeychainXWingItem(
