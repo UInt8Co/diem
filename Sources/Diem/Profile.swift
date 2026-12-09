@@ -312,7 +312,9 @@ public struct ProfileRecord: DomainNamedProfile {
   public static let defaultLifetime: UInt64 = 24 * 60 * 60
   /// The wire timestamp bound; a profile must also fit its signing certificate.
   public static let maximumLifetime = UInt64(Int64.max)
-  /// The most devices one profile may list.
+  /// The most devices one profile may list. The encoding must also fit
+  /// ``CBOR/maximumBytes``, which about 47 ML-DSA-65 devices fill; signing a larger profile
+  /// throws ``DiemError/invalidEncoding``.
   public static let maximumDevices = 128
 
   public let identityKey: IdentityPublicKey
@@ -456,9 +458,12 @@ public struct ProfileRecord: DomainNamedProfile {
         Self.cborKeyContentDomains: fields.domainList,
       ], applications: fields.applications, extensions: fields.extensions
     ).encoded
-    return try Self(
+    let record = try Self(
       identityKey: identityKey, devices: devices,
       signedContent: await SignedMessage(signing: message, with: signer.key))
+    // Every path that signs a profile ends here: refuse what ``init(encoding:)`` would.
+    guard record.encoding.count <= CBOR.maximumBytes else { throw DiemError.invalidEncoding }
+    return record
   }
 
   /// A content validity of `lifetime` from `now`, cut short at the signing certificate's

@@ -263,3 +263,57 @@ import Testing
     #expect(fixture.vectors.contains { $0.highS != nil })
   }
 }
+
+@Suite struct ProfileSizeTests {
+  let backend = TestBackend()
+
+  @Test func signingRefusesAProfileGrownPastTheDecoderBound() async throws {
+    var identity = try await TestIdentity(.data([]), using: backend)
+    var added = 0
+    var failure: DiemError?
+    // Every ML-DSA-65 device adds a certificate of about 5.4 KB: 128 would be about 690 KB.
+    while added < ProfileRecord.maximumDevices - 1 {
+      do {
+        try await identity.add(DevicePrivateKey.generate(using: backend).publicKey)
+        added += 1
+        #expect(identity.profile.encoding.count <= CBOR.maximumBytes)
+      } catch let error as DiemError {
+        failure = error
+        break
+      }
+    }
+    #expect(failure == .invalidEncoding)
+    #expect((40...50).contains(added + 1))
+    // The refused revision was not adopted; the last one still decodes.
+    #expect(identity.profile.devices.count == added + 1)
+    _ = try ProfileRecord(encoding: identity.profile.encoding)
+    // Renewal of the full set fits; pruning is what makes room.
+    try await identity.renew()
+  }
+
+  @Test func signingAcceptsExactlyTheDecoderBound() async throws {
+    // Binary-search the longest application field that still signs.
+    func profile(_ length: Int) async throws -> ProfileRecord {
+      try await TestIdentity(.data([UInt8](repeating: 0, count: length)), using: backend).profile
+    }
+    var fits = 0
+    var refused = CBOR.maximumBytes
+    while refused - fits > 1 {
+      let middle = (fits + refused) / 2
+      do { _ = try await profile(middle); fits = middle } catch DiemError.invalidEncoding {
+        refused = middle
+      }
+    }
+    let largest = try await profile(fits)
+    #expect(largest.encoding.count == CBOR.maximumBytes)
+    #expect(try ProfileRecord(encoding: largest.encoding) == largest)
+    await #expect(throws: DiemError.invalidEncoding) { _ = try await profile(fits + 1) }
+
+    // The same bound applies to later revisions, which also carry a previous digest.
+    var identity = try await TestIdentity(.data([]), using: backend)
+    await #expect(throws: DiemError.invalidEncoding) {
+      try await identity.update(.data([UInt8](repeating: 0, count: fits)))
+    }
+    #expect(identity.profile.revision == 1)
+  }
+}

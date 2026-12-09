@@ -14,9 +14,11 @@ public struct SignedMessage: Hashable, Sendable {
     self.signature = signature
   }
 
-  /// `message` signed with `key`.
+  /// `message` signed with `key`. An encoding over ``CBOR/maximumBytes``, which
+  /// ``init(encoding:)`` would refuse, throws ``DiemError/invalidEncoding``.
   public init(signing message: [UInt8], with key: PrivateKey) async throws {
     self.init(message: message, signature: try await key.signature(for: message))
+    guard encoding.count <= CBOR.maximumBytes else { throw DiemError.invalidEncoding }
   }
 
   /// Decodes a signed message from its ``encoding``.

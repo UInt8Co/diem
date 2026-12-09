@@ -84,6 +84,14 @@ An ``Identity`` supplies a device's keys and current profile. Its operations sig
 return the next revision without storing it, so storage-backed identities adopt a
 revision only once it is durable. ``BasicIdentity`` adopts each revision it publishes.
 
+A profile lists at most ``ProfileRecord/maximumDevices`` (128) devices, but the byte bound
+binds first. A decoder refuses an encoding over ``CBOR/maximumBytes`` (262,144 bytes), and
+each ML-DSA-65 device adds a certificate of about 5,370 bytes (a 1,952-byte key and a
+3,309-byte signature among them), so a profile holds about 47 ML-DSA-65 devices. Signing
+throws ``DiemError/invalidEncoding`` rather than return a profile, certificate or other
+signed record that its own decoder would refuse. A renewal that does not prune devices can
+hit this, so prune before the set grows that large.
+
 ### Keys
 
 Every key serves one purpose, named in its encoding and therefore in its ID: an identity
