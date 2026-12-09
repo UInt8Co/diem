@@ -11,14 +11,14 @@ public struct DeviceLinkRequest: Hashable, Sendable {
   public static let cborKeyRecipient: UInt64 = 3
   public static let cborKeyLabel: UInt64 = 4
   public static let cborKeyVerifies: UInt64 = 5
-  /// Wire version of device-link v2 records (X-Wing or P-256 recipient, 32-byte QR secret).
+  /// Wire version of device-link v2 records (X-Wing recipient, 32-byte QR secret).
   public static let wireVersion: UInt64 = 2
   /// The largest encoding, including retained unknown fields.
   public static let maximumBytes = 4096
 
   /// The new device's key.
   public let device: DevicePublicKey
-  /// The X-Wing (preferred) or P-256 (fallback) key the response is sealed to.
+  /// The X-Wing key the response is sealed to.
   public let recipient: EncryptionPublicKey
   /// Untrusted display text, between 1 and 64 UTF-8 bytes.
   public let label: String
@@ -26,9 +26,9 @@ public struct DeviceLinkRequest: Hashable, Sendable {
   public let verifies: [PublicKey.Algorithm]
   private var extensions = CBOR.Record()
 
-  /// Whether `algorithm` is accepted as a device-link recipient key (X-Wing preferred, P-256 fallback).
+  /// Whether `algorithm` is accepted as a device-link recipient key: X-Wing only.
   public static func supportsRecipient(_ algorithm: EncryptionPublicKey.Algorithm) -> Bool {
-    algorithm == .xWing || algorithm == .p256
+    algorithm == .xWing
   }
 
   /// Generates an ephemeral X-Wing recipient key for device linking. A backend without
@@ -101,8 +101,8 @@ public struct DeviceLinkRequest: Hashable, Sendable {
 }
 
 /// The QR-only binding between a request and the response's HPKE context: the request's
-/// digest and a fresh 32-byte secret (providing 128-bit post-quantum confidentiality
-/// margin against passive relay interception even over P-256 fallback).
+/// digest and a fresh 32-byte secret (a 128-bit post-quantum confidentiality margin
+/// against passive relay interception).
 ///
 /// Only the two devices see the code; never send it to a server.
 public struct DeviceLinkCode: Hashable, Sendable {
@@ -244,8 +244,9 @@ public struct DeviceLinkGrant: Hashable, Sendable {
   public static let cborKeyProfile: UInt64 = 2
   public static let cborKeyDomain: UInt64 = 3
   public static let cborKeySeed: UInt64 = 4
-  /// The largest encoding.
-  public static let maximumBytes = 65_536
+  /// The largest encoding: a ``DeviceLinkResponse/maximumBytes`` response less the X-Wing
+  /// encapsulation, the AEAD tag and the response's framing.
+  public static let maximumBytes = 260_992
 
   /// The exact signed profile bytes the approving device published.
   public let profile: [UInt8]
@@ -340,8 +341,8 @@ public enum DeviceLinkResponse {
   /// CBOR field keys.
   public static let cborKeyEncapsulatedKey: UInt64 = 0
   public static let cborKeyCiphertext: UInt64 = 1
-  /// The largest encoding.
-  public static let maximumBytes = 65_536
+  /// The largest encoding: the largest CBOR record Diem decodes.
+  public static let maximumBytes = CBOR.maximumBytes
 
   /// A grant whose profile, application acceptance and optional identity custody have
   /// all been verified.
@@ -391,16 +392,9 @@ public enum DeviceLinkResponse {
     guard recipientKey.publicKey == request.recipient else { throw DiemError.identityMismatch }
     let fields = try CBOR(decoding: bytes).recordValue(
       requiredKeys: cborKeyEncapsulatedKey..<(cborKeyCiphertext + 1))
-    let expectedEncLength: Int
-    switch request.recipient.algorithm {
-    case .xWing: expectedEncLength = 1120
-    case .p256: expectedEncLength = 65
-    default: throw DiemError.unsupportedAlgorithm
-    }
-    let encapsulatedKey = try fields[cborKeyEncapsulatedKey]!.bytesValue(count: expectedEncLength)
-    if request.recipient.algorithm == .p256, encapsulatedKey.first != 4 {
-      throw DiemError.invalidDeviceLink
-    }
+    // A request's recipient is always X-Wing, whose encapsulation is 1,120 bytes.
+    guard request.recipient.algorithm == .xWing else { throw DiemError.unsupportedAlgorithm }
+    let encapsulatedKey = try fields[cborKeyEncapsulatedKey]!.bytesValue(count: 1120)
     let box = try SealedBox(
       encapsulatedKey: encapsulatedKey,
       ciphertext: fields[cborKeyCiphertext]!.bytesValue())

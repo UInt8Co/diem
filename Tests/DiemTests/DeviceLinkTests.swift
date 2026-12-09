@@ -22,10 +22,12 @@ import Testing
   func request(
     label: String = "Desktop",
     verifies: [PublicKey.Algorithm] = [.ed25519],
-    recipientAlgorithm: EncryptionPublicKey.Algorithm = .xWing
+    device: DevicePrivateKey? = nil
   ) async throws -> (DeviceLinkRequest, EncryptionPrivateKey) {
-    let recipient = try await backend.restoredEncryptionKey(recipientAlgorithm)
-    return (try await DeviceLinkRequest(device: DevicePrivateKey.restored(.ed25519, using: backend).publicKey,
+    let recipient = try await DeviceLinkRequest.makeRecipientKey(using: backend)
+    var key = device
+    if key == nil { key = try await DevicePrivateKey.restored(.ed25519, using: backend) }
+    return (try DeviceLinkRequest(device: key!.publicKey,
       recipient: recipient.publicKey, label: label, verifies: verifies), recipient)
   }
 
@@ -69,6 +71,12 @@ import Testing
       request: request, code: code, at: time, using: backend, accept: accept)
   }
 
+  /// The fixed vector's X-Wing recipient key ID, request digest and QR parameter.
+  static let xWingRecipientID = "e774b1c7d5b1325c7e2f79f2f30b9f0c22394657e2c3ace48b389d7463fa1181"
+  static let requestDigest = "650b1a41e9e01cb12efd0573e958bd70b472499e78bf52a740324e3b8a554d96"
+  static let codeParameter =
+    "pAB1RGllbS9kZXZpY2UtbGluay1jb2RlAQICWCBlCxpB6eAcsS79BXPpWL1wtHJJnni_UqdAMk47ilVNlgNYIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"
+
   @Test func fixedCanonicalEncodingVectors() async throws {
     func hex(_ text: String) -> [UInt8] {
       let characters = Array(text)
@@ -76,20 +84,25 @@ import Testing
         UInt8(String(characters[$0...($0 + 1)]), radix: 16)!
       }
     }
-    // Ed25519 seed 07 x 32, P-256 scalar 1, v2 records, 32-byte secret 00…1f; assembled independently.
-    let expectedRequest = hex("a60078184469656d2f6465766963652d6c696e6b2d726571756573740102025834a500684469656d2f6b6579010302020301045820ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c035855a500684469656d2f6b6579010302030304045841046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5046f496e7465726f70206465736b746f70058101")
-    let expectedCode = hex("a400754469656d2f6465766963652d6c696e6b2d636f64650102025820ecdc7477a4f15bb2490b6cc7d4ae01dafa14d463fa0c24b07d3404d3ebbb6d16035820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
-    let expectedContext = hex("a40078184469656d2f6465766963652d6c696e6b2d636f6e746578740102025820ecdc7477a4f15bb2490b6cc7d4ae01dafa14d463fa0c24b07d3404d3ebbb6d16035820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+    // Ed25519 seed 07 x 32, X-Wing seed 01 x 32, v2 records, 32-byte secret 00…1f; the
+    // records are assembled independently around the X-Wing public key.
     let device = try DevicePrivateKey(await backend.makePrivateKey(.ed25519, for: .device,
       restoring: Array(repeating: 7, count: 32)))
-    let recipient = try await backend.makeEncryptionKey(.p256, restoring: Array(repeating: 0, count: 31) + [1])
+    let recipient = try await backend.makeEncryptionKey(.xWing, restoring: Array(repeating: 1, count: 32))
+    #expect(recipient.publicKey.id.description == Self.xWingRecipientID)
+    let expectedRequest = hex("a60078184469656d2f6465766963652d6c696e6b2d726571756573740102025834a500684469656d2f6b6579010302020301045820ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c035904d5a500684469656d2f6b65790103020303060459")
+      + [0x04, 0xc0] + recipient.publicKey.rawRepresentation
+      + hex("046f496e7465726f70206465736b746f70058101")
     let request = try DeviceLinkRequest(device: device.publicKey, recipient: recipient.publicKey,
       label: "Interop desktop", verifies: [.ed25519])
     let code = try code(request)
+    let binding = hex("0102025820") + request.digest.bytes + hex("035820") + Array(0..<32)
+    let expectedCode = hex("a400754469656d2f6465766963652d6c696e6b2d636f6465") + binding
+    let expectedContext = hex("a40078184469656d2f6465766963652d6c696e6b2d636f6e74657874") + binding
     #expect(request.encoding == expectedRequest)
-    #expect(request.digest.description == "ecdc7477a4f15bb2490b6cc7d4ae01dafa14d463fa0c24b07d3404d3ebbb6d16")
+    #expect(request.digest.description == Self.requestDigest)
     #expect(code.encoding == expectedCode)
-    #expect(code.parameter == "pAB1RGllbS9kZXZpY2UtbGluay1jb2RlAQICWCDs3HR3pPFbskkLbMfUrgHa-hTUY_oMJLB9NATT67ttFgNYIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f")
+    #expect(code.parameter == Self.codeParameter)
     #expect(DeviceLinkContext(code: code).encoding == expectedContext)
     #expect(try DeviceLinkRequest(encoding: expectedRequest).encoding == expectedRequest)
     #expect(try DeviceLinkCode(encoding: expectedCode).encoding == expectedCode)
@@ -170,15 +183,13 @@ import Testing
     }
   }
 
-  @Test(arguments: [EncryptionPublicKey.Algorithm.xWing, .p256])
-  func grantsRoundTripWithAndWithoutCustody(recipientAlgorithm: EncryptionPublicKey.Algorithm) async throws {
-    let (request, recipient) = try await request(recipientAlgorithm: recipientAlgorithm)
+  @Test func grantsRoundTripWithAndWithoutCustody() async throws {
+    let (request, recipient) = try await request()
     let code = try code(request)
     var alice = try await identity()
     try await alice.add(request.device)
     let other = try ApplicationID("org.example.other")
-    // A seed is never sealed to a legacy recipient.
-    for transfer in recipientAlgorithm.isLegacy ? [false] : [false, true] {
+    for transfer in [false, true] {
       let sealed = try await transfer ? seed.sealed(to: request.recipient, identity: alice.profile.identityKey, using: backend) : nil
       let applications: [ApplicationID: CBOR] = transfer ? [other: .bytes([0, 255])] : [:]
       let grant = try DeviceLinkGrant(profile: alice.profile, domain: domain, seed: sealed, applications: applications)
@@ -246,7 +257,7 @@ import Testing
     await #expect(throws: DiemError.identityMismatch) { try await open(response, other, request, code: code) }
     let toOther = try await rawResponse(grant, request: request, code: code, recipient: other.publicKey)
     await #expect(throws: (any Error).self) { try await open(toOther, recipient, request, code: code) }
-    // Encapsulated key length must match the request's recipient algorithm.
+    // The encapsulated key is exactly X-Wing's 1,120 bytes; a P-256 one is refused.
     let p256Enc = try replacing(response, 0, .bytes([4] + Array(repeating: 1, count: 64)))
     await #expect(throws: DiemError.invalidEncoding) { try await open(p256Enc, recipient, request, code: code) }
     // The application's check runs on the verified profile and grant and can refuse it.
@@ -328,24 +339,28 @@ import Testing
     }
   }
 
-  @Test func responseSizeBoundAndAlgorithmCompatibility() async throws {
+  @Test func sizeBoundsAndAlgorithmCompatibility() async throws {
     let (request, recipient) = try await request()
     let code = try code(request)
     var alice = try await identity()
     try await alice.add(request.device)
     let plain = plaintext(alice.profile)
-    let overhead = try await rawResponse(replacing(plain, 99, .bytes(Array(repeating: 0, count: 60000))),
-      request: request, code: code).count - 60000
-    for size in [65536, 65537] {
+    // The largest grant seals within the response bound; one byte more is refused.
+    let overhead = try replacing(plain, 99, .bytes(Array(repeating: 0, count: 200_000))).count - 200_000
+    for size in [DeviceLinkGrant.maximumBytes, DeviceLinkGrant.maximumBytes + 1] {
       let padded = try replacing(plain, 99, .bytes(Array(repeating: 0, count: size - overhead)))
+      #expect(padded.count == size)
       let response = try await rawResponse(padded, request: request, code: code)
-      #expect(response.count == size)
-      if size == 65536 {
+      #expect(response.count <= DeviceLinkResponse.maximumBytes)
+      if size == DeviceLinkGrant.maximumBytes {
         _ = try await open(response, recipient, request, code: code)
       } else {
         await #expect(throws: DiemError.invalidDeviceLink) { try await open(response, recipient, request, code: code) }
       }
     }
+    let oversized = CBOR.record([0: .bytes(Array(repeating: 1, count: 1120)),
+      1: .bytes(Array(repeating: 0, count: DeviceLinkResponse.maximumBytes))]).encoded
+    await #expect(throws: DiemError.invalidDeviceLink) { try await open(oversized, recipient, request, code: code) }
     let edIdentity = try await IdentityPrivateKey.restored(.ed25519, using: backend)
     let p256Device = try await DevicePrivateKey.restored(.p256, using: backend)
     let edDevice = try await DevicePrivateKey.restored(.ed25519, using: backend)
@@ -353,5 +368,61 @@ import Testing
     #expect(throws: DiemError.unsupportedAlgorithm) {
       try request.requireCompatible(identityKey: edIdentity.publicKey, device: p256Device.publicKey)
     }
+  }
+
+  @Test func recipientsAreXWingOnly() async throws {
+    let (request, _) = try await request()
+    for algorithm in EncryptionPublicKey.Algorithm.allCases where algorithm != .xWing {
+      let legacy = try await backend.restoredEncryptionKey(algorithm).publicKey
+      #expect(!DeviceLinkRequest.supportsRecipient(algorithm))
+      #expect(throws: DiemError.unsupportedAlgorithm) {
+        try DeviceLinkRequest(device: request.device, recipient: legacy, label: "Legacy", verifies: [.ed25519])
+      }
+      #expect(throws: DiemError.unsupportedAlgorithm) {
+        try DeviceLinkRequest(encoding: replacing(request.encoding, 3, .bytes(legacy.encoding)))
+      }
+    }
+  }
+
+  @Test func anMLDSADeviceRequestFitsTheBound() async throws {
+    let label = String(repeating: "a", count: 64)
+    let (request, _) = try await request(label: label, verifies: [.mlDSA65, .p384, .ed25519, .p256],
+      device: .generate(using: backend))
+    #expect(request.encoding.count < DeviceLinkRequest.maximumBytes)
+    #expect(try DeviceLinkRequest(encoding: request.encoding) == request)
+  }
+
+  @Test func aTwelveDeviceMLDSAGrantWithASeedSealsAndOpens() async throws {
+    let (request, recipient) = try await request(verifies: [.mlDSA65], device: .generate(using: backend))
+    let code = try code(request)
+    var owner = try await TestIdentity(ProfileFields(domains: [domain], applications: [.test: .bytes([1])]),
+      identityKey: seed.identityKey(.mlDSA65, using: backend), deviceKey: .generate(using: backend),
+      using: backend)
+    for _ in 0..<10 { try await owner.add(DevicePrivateKey.generate(using: backend).publicKey) }
+    try await owner.add(request.device)
+    #expect(owner.profile.devices.count == 12)
+    let sealed = try await seed.sealed(to: request.recipient, identity: owner.profile.identityKey, using: backend)
+    let grant = try DeviceLinkGrant(profile: owner.profile, domain: domain, seed: sealed)
+    #expect(grant.encoding.count > 65_536)
+    let response = try await DeviceLinkResponse.seal(grant, as: ProfileRecord.self, for: request,
+      code: code, using: backend, accept: accept)
+    let opened = try await open(response, recipient, request, code: code)
+    #expect(opened.profile == owner.profile && opened.seed?.entropy == seed.entropy)
+  }
+
+  @Test func aLegacyIdentityLinksAnMLDSADevice() async throws {
+    let (request, recipient) = try await request(verifies: [.mlDSA65, .ed25519, .p256],
+      device: .generate(using: backend))
+    let code = try code(request)
+    var owner = try await TestIdentity(ProfileFields(domains: [domain], applications: [.test: .bytes([1])]),
+      identityKey: seed.identityKey(.ed25519, using: backend), deviceKey: .restored(.p256, using: backend),
+      using: backend)
+    try await owner.add(request.device)
+    let sealed = try await seed.sealed(to: request.recipient, identity: owner.profile.identityKey, using: backend)
+    let response = try await DeviceLinkResponse.seal(
+      DeviceLinkGrant(profile: owner.profile, domain: domain, seed: sealed), as: ProfileRecord.self,
+      for: request, code: code, using: backend, accept: accept)
+    let opened = try await open(response, recipient, request, code: code)
+    #expect(opened.profile.signer.key.algorithm == .p256 && opened.seed?.entropy == seed.entropy)
   }
 }

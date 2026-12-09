@@ -121,25 +121,22 @@ import Testing
     let newDevice = try await DevicePrivateKey.restored(.ed25519, using: backend)
     let request = try DeviceLinkRequest(device: newDevice.publicKey, recipient: xwingRecipient.publicKey,
       label: "Desktop", verifies: [.ed25519])
-    let p256Recipient = try await backend.restoredEncryptionKey(.p256)
-    let p256Request = try DeviceLinkRequest(device: newDevice.publicKey, recipient: p256Recipient.publicKey,
-      label: "Legacy", verifies: [.ed25519])
     let code = try DeviceLinkCode(requestDigest: request.digest, secret: Array(0..<32))
-    let p256Code = try DeviceLinkCode(requestDigest: p256Request.digest, secret: Array(0..<32))
     let decodeRequest: ([UInt8]) throws -> Void = { _ = try DeviceLinkRequest(encoding: $0) }
     let decodeCode: ([UInt8]) throws -> Void = { _ = try DeviceLinkCode(encoding: $0) }
     let decodeContext: ([UInt8]) throws -> Void = { _ = try DeviceLinkContext(encoding: $0) }
     let decodeGrant: ([UInt8]) throws -> Void = { _ = try DeviceLinkGrant(encoding: $0) }
     try await samples.valid("device-link-request", "link-request-xwing", request.encoding, decodeRequest)
-    try await samples.valid("device-link-request", "link-request-p256", p256Request.encoding, decodeRequest)
     try await samples.valid("device-link-code", "link-code", code.encoding, decodeCode)
     try await samples.valid("device-link-context", "link-context", DeviceLinkContext(code: code).encoding, decodeContext)
     try await samples.invalid("device-link-context", "link-code-as-context", code.encoding, decodeContext)
     try await samples.invalid("device-link-code", "link-code-short-secret",
       code.encoding.replacing(3, .bytes(Array(0..<16))), decodeCode)
-    let x25519 = try await backend.restoredEncryptionKey(.x25519).publicKey
-    try await samples.invalid("device-link-request", "link-request-x25519-recipient",
-      request.encoding.replacing(3, .bytes(x25519.encoding)), decodeRequest)
+    for algorithm in [EncryptionPublicKey.Algorithm.x25519, .p256] {
+      let legacy = try await backend.restoredEncryptionKey(algorithm).publicKey
+      try await samples.invalid("device-link-request", "link-request-\(algorithm)-recipient",
+        request.encoding.replacing(3, .bytes(legacy.encoding)), decodeRequest)
+    }
     try await samples.invalid("device-link-request", "link-request-empty-label",
       request.encoding.replacing(4, .text("")), decodeRequest)
     try await samples.invalid("device-link-request", "link-request-verifies-nothing",
@@ -162,18 +159,13 @@ import Testing
         _ = try await DeviceLinkResponse.open($0, as: ProfileRecord.self, recipientKey: xwingRecipient,
           request: request, code: code, using: self.backend) { _, _ in }
       }
-      try await samples.invalid("device-link-response", "\(label)-response-short-key",
-        response.replacing(0, .bytes(Array(repeating: 4, count: 32)))) {
-        _ = try await DeviceLinkResponse.open($0, as: ProfileRecord.self, recipientKey: xwingRecipient,
-          request: request, code: code, using: self.backend) { _, _ in }
+      for (name, length) in [("short", 32), ("p256", 65)] {
+        try await samples.invalid("device-link-response", "\(label)-response-\(name)-key",
+          response.replacing(0, .bytes(Array(repeating: 4, count: length)))) {
+          _ = try await DeviceLinkResponse.open($0, as: ProfileRecord.self, recipientKey: xwingRecipient,
+            request: request, code: code, using: self.backend) { _, _ in }
+        }
       }
-    }
-    let p256Grant = try DeviceLinkGrant(profile: approver.profile, domain: domain)
-    let p256Response = try await DeviceLinkResponse.seal(p256Grant, as: ProfileRecord.self, for: p256Request,
-      code: p256Code, using: backend) { _, _ in }
-    try await samples.valid("device-link-response", "link-grant-p256-response", p256Response) {
-      _ = try await DeviceLinkResponse.open($0, as: ProfileRecord.self, recipientKey: p256Recipient,
-        request: p256Request, code: p256Code, using: self.backend) { _, _ in }
     }
     try await samples.invalid("device-link-grant", "link-grant-single-label-domain",
       grants[0].1.encoding.replacing(3, .text("localhost")), decodeGrant)

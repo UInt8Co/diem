@@ -156,13 +156,8 @@ p256-encryption-public-key = encryption-public-key-of<p256-encryption-key-materi
 xwing-encryption-key-material = ( 3: 6, 4: bstr .size 1216 )
 xwing-encryption-public-key = encryption-public-key-of<xwing-encryption-key-material>
 
-; Accepted device-link recipient keys: X-Wing (preferred) or P-256 (fallback).
-device-link-recipient-key = encryption-public-key-of<device-link-recipient-key-material>
-; RFC 8610 allows only types as generic arguments, so the choice of key materials is a group rule.
-device-link-recipient-key-material = (
-  xwing-encryption-key-material //
-  p256-encryption-key-material
-)
+; The only accepted device-link recipient key.
+device-link-recipient-key = xwing-encryption-public-key
 
 ; ---------------------------------------------------------------------------------------
 ; Signed messages — Sources/Diem/SignedMessage.swift
@@ -317,19 +312,20 @@ sealed-identity-seed-binding = (
   1: 1,
   ; The identity the entropy derives; opening re-derives and checks it.
   2: bstr .cbor identity-public-key,
-  3: bstr .cbor encryption-public-key,   ; recipient
+  3: bstr .cbor encryption-public-key,   ; recipient; new seeds are never sealed to a legacy one
 )
 
 ; ---------------------------------------------------------------------------------------
 ; Device linking — Sources/Diem/DeviceLink.swift
 ; ---------------------------------------------------------------------------------------
 
-; What a new device asks to join with. At most 4,096 bytes, including unknown fields.
+; What a new device asks to join with. At most 4,096 bytes, including unknown fields: an
+; ML-DSA-65 device, the X-Wing recipient and a 64-byte label take about 3,320.
 device-link-request = {
   0: "Diem/device-link-request",
   1: 2,
   2: bstr .cbor device-public-key,
-  ; The key the response is sealed to (X-Wing preferred, P-256 fallback).
+  ; The X-Wing key the response is sealed to.
   3: bstr .cbor device-link-recipient-key,
   4: tstr .size (1..64),           ; untrusted display label
   ; The signature algorithms the new device verifies, without repeats.
@@ -361,8 +357,9 @@ device-link-binding<tag> = (
   3: bstr .size 32,                ; fresh 256-bit random secret
 )
 
-; What the approving device sends, sealed in a response. At most 65,536 bytes. The
-; profile must certify the request's device in its current generation and list key 3.
+; What the approving device sends, sealed in a response. At most 260,992 bytes: the
+; response's limit less the encapsulation, the tag and framing. The profile must certify
+; the request's device in its current generation and list key 3.
 device-link-grant = {
   device-link-grant-header<profile>,
   diem-extensions<4>,
@@ -379,13 +376,12 @@ device-link-grant-header<granted-profile> = (
   ? 4: bstr .cbor sealed-identity-seed,
 )
 
-; A grant sealed with HPKE to the request's recipient key (X-Wing or P-256), with the
-; device-link-context as both info and associated data. At most 65,536 bytes. Encoders
+; A grant sealed with HPKE to the request's X-Wing recipient key, with the
+; device-link-context as both info and associated data. At most 262,144 bytes. Encoders
 ; write exactly keys 0 and 1.
 device-link-response = {
-  ; X-Wing (1,120 bytes) or P-256 (65 bytes, first byte 0x04), matching the request recipient.
-  0: bstr .size 1120 / bstr .size 65,
-  1: bstr .size (16..65536),       ; ciphertext of a device-link-grant, with its tag
+  0: bstr .size 1120,              ; X-Wing encapsulation
+  1: bstr .size (16..261008),      ; ciphertext of a device-link-grant, with its tag
   diem-extensions<1>,
   application-fields,
 }
