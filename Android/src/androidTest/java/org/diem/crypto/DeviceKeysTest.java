@@ -15,20 +15,49 @@ public final class DeviceKeysTest {
     try {
       AndroidDeviceKeys keys = AndroidDeviceKeys.generate(prefix, false, false);
       assertTrue(keys.signingProtection != AndroidDeviceKeys.Protection.SOFTWARE);
-      assertTrue(keys.wrappingProtection != AndroidDeviceKeys.Protection.SOFTWARE);
+      assertTrue(keys.sealingProtection != AndroidDeviceKeys.Protection.SOFTWARE);
+      assertNull("no new .wrap alias", keys.wrappingProtection);
       int algorithm = keys.signingAlgorithm();
       assertTrue("never generates P-256", algorithm == 5 || algorithm == 7);
-      assertFalse(Arrays.equals(keys.signingPublicKey(), keys.wrappingPublicKey()));
+      assertFalse(Arrays.equals(keys.signingPublicKey(), keys.sealingPublicKey()));
       byte[] message = new byte[] {1, 2, 3};
       assertSignature(algorithm, keys.signingPublicKey(), keys.sign(message));
-      AndroidDeviceKeys restored = AndroidDeviceKeys.restore(prefix);
+      byte[] sealingKey = keys.sealingPublicKey();
+      assertEquals(1216, sealingKey.length);
+      byte[] wrapped = keys.wrappedSeed();
+      byte[] context = new byte[] {4, 5, 6}, secret = new byte[] {7, 8, 9};
+      XWingHPKE.SealedBox box = XWingHPKE.seal(sealingKey, secret, context);
+      assertArrayEquals(secret, keys.open(box.encapsulatedKey, box.ciphertext, context));
+      AndroidDeviceKeys restored = AndroidDeviceKeys.restore(prefix, wrapped);
+      assertArrayEquals(sealingKey, restored.sealingPublicKey());
+      assertArrayEquals(secret, restored.open(box.encapsulatedKey, box.ciphertext, context));
+      try {
+        restored.open(box.encapsulatedKey, box.ciphertext, new byte[] {0});
+        fail("wrong context accepted");
+      } catch (java.security.GeneralSecurityException expected) { }
+      byte[] tampered = wrapped.clone(); tampered[tampered.length - 1] ^= 1;
+      try {
+        AndroidDeviceKeys.restore(prefix, tampered).open(box.encapsulatedKey, box.ciphertext, context);
+        fail("tampered wrapped seed accepted");
+      } catch (java.security.GeneralSecurityException expected) { }
       assertEquals(algorithm, restored.signingAlgorithm());
       assertTrue(Arrays.equals(keys.signingPublicKey(), restored.signingPublicKey()));
       assertSignature(algorithm, restored.signingPublicKey(), restored.sign(message));
     } finally {
       java.security.KeyStore store = java.security.KeyStore.getInstance("AndroidKeyStore");
-      store.load(null); store.deleteEntry(prefix + ".sign"); store.deleteEntry(prefix + ".wrap");
+      store.load(null); store.deleteEntry(prefix + ".sign"); store.deleteEntry(prefix + ".seal");
     }
+  }
+
+  /** A device with a legacy P-256 .wrap alias restores through restore(prefix) and opens P-256
+   * boxes. Needs a legacy alias pair created by an older build: skipped when absent. */
+  @Test public void legacyAliasesRestore() throws Exception {
+    String prefix = System.getProperty("diem.legacy.prefix");
+    org.junit.Assume.assumeNotNull(prefix);
+    AndroidDeviceKeys legacy = AndroidDeviceKeys.restore(prefix);
+    assertEquals(2, legacy.signingAlgorithm());
+    assertEquals(65, legacy.wrappingPublicKey().length);
+    assertEquals(64, legacy.sign(new byte[] {1}).length);
   }
 
   /** A StrongBox request the device cannot meet must throw and leave no alias behind. */
@@ -41,10 +70,11 @@ public final class DeviceKeysTest {
       java.security.KeyStore store = java.security.KeyStore.getInstance("AndroidKeyStore");
       store.load(null);
       assertFalse(store.containsAlias(prefix + ".sign"));
+      assertFalse(store.containsAlias(prefix + ".seal"));
       assertFalse(store.containsAlias(prefix + ".wrap"));
     } finally {
       java.security.KeyStore store = java.security.KeyStore.getInstance("AndroidKeyStore");
-      store.load(null); store.deleteEntry(prefix + ".sign"); store.deleteEntry(prefix + ".wrap");
+      store.load(null); store.deleteEntry(prefix + ".sign"); store.deleteEntry(prefix + ".seal");
     }
   }
 
