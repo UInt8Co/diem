@@ -109,6 +109,19 @@ export interface Seeds {
   /** Derives ML-DSA-65, or the algorithm of the optional identityPublicKey (a Diem encoding,
    * Ed25519 to restore a legacy identity); rejects a mismatch. */
   identity(entropy: Uint8Array | number[], identityPublicKey?: Uint8Array | number[]): Promise<SeedIdentity>;
+  /** The succession from the seed's `predecessorKey` (a Diem identity encoding, usually its
+   * legacy Ed25519 identity) to the seed's ML-DSA-65 identity, signed by both. Resolves only
+   * after Diem verifies the record; rejects `identityMismatch` when the seed does not derive
+   * `predecessorKey` or it is already the ML-DSA-65 identity. */
+  succession(entropy: Uint8Array | number[], predecessorKey: Uint8Array | number[]): Promise<{record: Uint8Array; successor: SeedIdentity}>;
+}
+
+/** A verified identity succession: both identity IDs (lowercase hex) and Diem encodings. */
+export interface IdentitySuccessionInfo {
+  predecessor: string;
+  successor: string;
+  predecessorKey: Uint8Array;
+  successorKey: Uint8Array;
 }
 
 export interface Hosting {
@@ -186,6 +199,10 @@ export interface DeviceLink<Open extends unknown[], Opened extends DeviceLinkOpe
 }
 
 export interface DiemClient {
+  /** Diem's LegacyCutoff.time, 1798761600 (2027-01-01T00:00:00Z) in Unix seconds. From then
+   * on applications such as Blah refuse fresh proofs, authorities and successions from legacy
+   * Ed25519 and P-256 keys; stored records still verify. Diem enforces no time rule here. */
+  legacyCutoff: number;
   seeds: Seeds;
   /** ML-DSA-65 when `SubtleCrypto.supports` reports generate and sign for it, else P-384. */
   deviceKeys: {generate(): Promise<DeviceKey>};
@@ -197,5 +214,9 @@ export interface DiemClient {
   /** Verifies stored public profiles, including lapsed ones, without domain binding.
    * Callers own identity pinning and persistent generation/revision floors. */
   verifyProfile(encoding: number[] | Uint8Array, now: number, crypto: Pick<CryptoBackend, 'verify'>): Promise<DiemProfile>;
+  /** Verifies an identity succession (at most 16,384 bytes): both signatures, distinct keys
+   * and a non-legacy successor. It proves only that both keys signed; the application
+   * decides whom it accepts it from and applies `legacyCutoff` itself. */
+  verifyIdentitySuccession(encoding: number[] | Uint8Array, crypto: Pick<CryptoBackend, 'verify'>): Promise<IdentitySuccessionInfo>;
 }
 export function createDiem(wasmURL?: string | URL): Promise<DiemClient>;

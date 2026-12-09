@@ -1,7 +1,10 @@
 // Input normalization shared by Diem's and applications' runtime adapters.
 
-/** Copies an Array or Uint8Array of at most `limit` bytes into the plain Array BridgeJS takes. */
-export function bytes(value, name, limit = 100_000) {
+/**
+ * Copies an Array or Uint8Array of at most `limit` bytes into the plain Array BridgeJS takes.
+ * The default is Diem's CBOR.maximumBytes, the largest record (a profile) Swift decodes.
+ */
+export function bytes(value, name, limit = 262_144) {
   if(!(Array.isArray(value) || value instanceof Uint8Array) || value.length > limit) throw new TypeError(`Invalid ${name} bytes`);
   const result = Array.from(value);
   if(!result.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) throw new TypeError(`Invalid ${name} bytes`);

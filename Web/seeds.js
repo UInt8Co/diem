@@ -1,7 +1,10 @@
 // BIP 39 recovery words and Diem identity-seed derivation (ML-DSA-65 for new identities,
-// Ed25519 to restore legacy ones), checked against Diem's Tests/Vectors/identity-seed.json.
+// Ed25519 to restore legacy ones), checked against Diem's Tests/Vectors/identity-seed.json,
+// and the succession from a seed's legacy identity to its ML-DSA-65 identity, checked
+// against Tests/Vectors/identity-succession.json.
 import {sha256} from '@noble/hashes/sha2.js';
-import {ED25519, ML_DSA_65, identityPublicKey, importIdentity, importMLDSAIdentity} from './crypto-support.js';
+import {bytes as bridgeBytes} from './bytes.js';
+import {ED25519, ML_DSA_65, identityPublicKey, importIdentity, importMLDSAIdentity, sign, verify} from './crypto-support.js';
 import {seedWords} from './seed-words.js';
 
 // Canonical CBOR {0:"Diem/identity-seed", 1:1, 2:1, 3:algorithm}: the HKDF info.
@@ -17,6 +20,20 @@ export const mlDSAIdentityContext = context(ML_DSA_65);
 const keyPrefix = (algorithm, length) => new Uint8Array([
   0xa5, 0, 0x68, 0x44, 0x69, 0x65, 0x6d, 0x2f, 0x6b, 0x65, 0x79, 1, 3, 2, 1, 3, algorithm, 4,
   ...(length < 256 ? [0x58, length] : [0x59, length >> 8, length & 0xff])
+]);
+// Canonical CBOR byte-string heads; Diem's records stay under 65,536 bytes.
+const bstr = value => {
+  const n = value.length;
+  return [...(n < 24 ? [0x40 | n] : n < 256 ? [0x58, n] : [0x59, n >> 8, n & 0xff]), ...value];
+};
+// {0:"Diem/identity-succession", 1:1, 2:predecessor, 3:successor}: the bytes both keys sign.
+const successionStatement = (predecessor, successor) => new Uint8Array([
+  0xa4, 0, 0x78, 0x18, ...new TextEncoder().encode('Diem/identity-succession'), 1, 1,
+  2, ...bstr(predecessor), 3, ...bstr(successor)
+]);
+// {0:statement, 1:predecessor's signature, 2:successor's signature}.
+const successionRecord = (statement, first, second) => new Uint8Array([
+  0xa3, 0, ...bstr(statement), 1, ...bstr(first), 2, ...bstr(second)
 ]);
 const indices = new Map(seedWords.map((word, index) => [word, index]));
 
@@ -79,8 +96,12 @@ function restore(phrase) {
   } finally { decoded.fill(0); checksum?.fill(0); word = phrase = ''; accumulator = bits = 0; }
 }
 
-export function seeds() {
-  return {
+/**
+ * The `seeds` API. `exports` are the client's BridgeJS exports; only `succession` uses them,
+ * to verify its record with Diem's `verifyIdentitySuccession` before returning it.
+ */
+export function seeds(exports) {
+  const api = {
     generate() {
       const entropy = new Uint8Array(32);
       let returned = false;
@@ -116,6 +137,31 @@ export function seeds() {
         const signer = algorithm === ED25519 ? await importIdentity(secret) : await importMLDSAIdentity(secret);
         return {publicKey, id, signer};
       } finally { input.fill(0); secret?.fill(0); baseKey = undefined; }
+    },
+    /**
+     * The succession from the seed's `predecessorKey` (a Diem identity encoding, usually its
+     * legacy Ed25519 identity) to the seed's ML-DSA-65 identity, signed by both and verified
+     * by Diem. Returns the record's encoding and the successor identity.
+     */
+    async succession(entropy, predecessorKey) {
+      if(!(predecessorKey instanceof Uint8Array || Array.isArray(predecessorKey))) throw new TypeError('Invalid identity key');
+      let predecessor, successor, returned = false;
+      try {
+        predecessor = await api.identity(entropy, predecessorKey);
+        successor = await api.identity(entropy);
+        if(predecessor.id === successor.id) throw new Error('identityMismatch');
+        const statement = successionStatement(predecessor.publicKey, successor.publicKey);
+        const record = successionRecord(statement, await sign(predecessor.signer, statement),
+          await sign(successor.signer, statement));
+        const verified = await exports.verifyIdentitySuccession(bridgeBytes(record, 'identity succession', 16_384), {verify});
+        if(verified.predecessor !== predecessor.id || verified.successor !== successor.id) throw new Error('identityMismatch');
+        returned = true;
+        return {record, successor};
+      } finally {
+        predecessor?.signer?.destroy?.();
+        if(!returned) successor?.signer?.destroy?.();
+      }
     }
   };
+  return api;
 }

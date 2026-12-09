@@ -18,10 +18,15 @@ export function linkParameter(value) {
   return value;
 }
 
+// Diem's DeviceLinkResponse.maximumBytes (CBOR.maximumBytes) and DeviceLinkGrant.maximumBytes:
+// the response less the X-Wing encapsulation, tag and framing. A grant's profile and
+// application fields each fit in the grant; Swift checks the exact encodings.
+export const maximumResponseBytes = 262_144, maximumGrantBytes = 260_992;
+
 const applicationID = /^(?=.{1,253}$)[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 /** {id: bytes} → [{id, value}] of canonical CBOR values; Swift checks the encodings. */
-export function applicationFields(value, limit = 65536) {
+export function applicationFields(value, limit = maximumGrantBytes) {
   if(value == null) return [];
   if(typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid application fields');
   const ids = Object.keys(value);
@@ -42,13 +47,13 @@ export function applicationFields(value, limit = 65536) {
  */
 export const diemLinkProtocol = {
   openInput(response) {
-    return {response: linkBytes(response, 65536)};
+    return {response: linkBytes(response, maximumResponseBytes)};
   },
   respondInput(input) {
     if(typeof input?.domain !== 'string' || input.domain.length > 253) throw new TypeError('Invalid device-link approval');
     let seed, applications = [], returned = false;
     try {
-      const code = linkParameter(input.code), request = linkBytes(input.request, 4096), profile = linkBytes(input.profile, 65536);
+      const code = linkParameter(input.code), request = linkBytes(input.request, 4096), profile = linkBytes(input.profile, maximumGrantBytes);
       seed = input.seed == null ? null : linkBytes(input.seed, 32);
       if(seed != null && seed.length !== 32) throw new TypeError('Invalid identity seed');
       applications = applicationFields(input.applications);

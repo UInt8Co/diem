@@ -8,7 +8,7 @@ import JavaScriptEventLoop
 /// key bytes, whose length names the algorithm, see ``signingAlgorithm(keyLength:)``),
 /// `sign(role, message)` and `verify(key, message, signature)`. Restoring an identity from
 /// its seed uses `restorePublicKey(raw, algorithm)` and `signRestored(raw, message,
-/// algorithm)` with Diem's algorithm code (Ed25519 or ML-DSA-65); HPKE uses
+/// algorithm)` with Diem's algorithm code (Ed25519 or ML-DSA-65); X-Wing HPKE uses
 /// `encryptionPublicKey()`, `seal(recipient, plaintext, context)` and `open(encapsulatedKey,
 /// ciphertext, context)`. An operation needs only the callbacks it reaches. Diem owns every
 /// certificate, profile and wire rule.
@@ -74,14 +74,13 @@ public struct BrowserBackend: CryptoBackend, @unchecked Sendable {
       key.rawRepresentation, message, signature).object!)!.value.boolean!
   }
 
+  /// A fresh X-Wing recipient held in JavaScript. Diem seals only to X-Wing, and a web link
+  /// recipient is ephemeral, so no legacy encryption key is ever generated or restored here.
   public func makeEncryptionKey(_ algorithm: EncryptionPublicKey.Algorithm,
     restoring rawRepresentation: [UInt8]?) async throws -> EncryptionPrivateKey {
-    guard (algorithm == .xWing || algorithm == .p256), rawRepresentation == nil else {
-      throw DiemError.unsupportedAlgorithm
-    }
-    let raw = bytes(crypto.encryptionPublicKey!(Int(algorithm.rawValue)))
-    let expectedLength = algorithm == .xWing ? 1216 : 65
-    guard raw.count == expectedLength else { throw DiemError.unsupportedAlgorithm }
+    guard algorithm == .xWing, rawRepresentation == nil else { throw DiemError.unsupportedAlgorithm }
+    let raw = bytes(crypto.encryptionPublicKey!())
+    guard raw.count == 1216 else { throw DiemError.unsupportedAlgorithm }
     return try EncryptionPrivateKey(publicKey: EncryptionPublicKey(algorithm: algorithm,
       rawRepresentation: raw), protection: .software,
       rawRepresentation: nil) { box, context in
@@ -90,7 +89,7 @@ public struct BrowserBackend: CryptoBackend, @unchecked Sendable {
   }
 
   public func seal(_ plaintext: [UInt8], to key: EncryptionPublicKey, context: [UInt8]) async throws -> SealedBox {
-    guard key.algorithm == .xWing || key.algorithm == .p256 else { throw DiemError.unsupportedAlgorithm }
+    guard key.algorithm == .xWing else { throw DiemError.unsupportedAlgorithm }
     let box = try await JSPromise(crypto.seal!(key.rawRepresentation, plaintext, context).object!)!.value.object!
     return SealedBox(encapsulatedKey: bytes(box.encapsulatedKey), ciphertext: bytes(box.ciphertext))
   }

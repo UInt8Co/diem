@@ -1,6 +1,5 @@
-// The X-Wing (preferred) and P-256 (fallback) HPKE recipient and seed-restoring
-// callbacks of a device-link instance.
-import {Aes256Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256} from '@hpke/core';
+// The X-Wing HPKE recipient and seed-restoring callbacks of a device-link instance.
+import {Aes256Gcm, CipherSuite, HkdfSha256} from '@hpke/core';
 import {ml_kem768_x25519} from '@noble/post-quantum/hybrid.js';
 import {ML_DSA_65, identityPublicKey, importIdentity, importMLDSAIdentity, sign, verify} from './crypto-support.js';
 
@@ -86,7 +85,6 @@ class XWingKem {
 }
 
 const xwingSuite = new CipherSuite({kem: new XWingKem(), kdf: new HkdfSha256(), aead: new Aes256Gcm()});
-const p256Suite = new CipherSuite({kem: new DhkemP256HkdfSha256(), kdf: new HkdfSha256(), aead: new Aes256Gcm()});
 
 // Restores a transferred seed's identity (Diem's algorithm code: Ed25519 or ML-DSA-65).
 const seedBackend = {
@@ -105,42 +103,36 @@ const seedBackend = {
 };
 
 // HPKE callbacks run only in disposable link workers; Swift supplies canonical info and AAD.
-// X-Wing (wire code 6, 1216-byte pk / 1120-byte enc) is preferred; P-256 (wire code 4,
-// 65-byte pk / 65-byte enc) remains supported for interop with P-256-only peers.
+// Device links use X-Wing only (wire code 6, 1216-byte pk / 1120-byte enc): Diem refuses
+// legacy P-256 and X25519 recipients, and the recipient is ephemeral, so there is no stored
+// legacy material for a link realm to open.
 export async function linkBackend(device) {
-  const xwingPair = await xwingSuite.kem.generateKeyPair();
-  const xwingPublicKey = bytes(await xwingSuite.kem.serializePublicKey(xwingPair.publicKey));
-  const p256Pair = await p256Suite.kem.generateKeyPair();
-  const p256PublicKey = bytes(await p256Suite.kem.serializePublicKey(p256Pair.publicKey));
+  const pair = await xwingSuite.kem.generateKeyPair();
+  const publicKey = bytes(await xwingSuite.kem.serializePublicKey(pair.publicKey));
   return {
     ...seedBackend,
     random: count => crypto.getRandomValues(new Uint8Array(count)),
     publicKey: () => device?.publicKey ?? new Uint8Array(),
-    encryptionPublicKey: algorithm => algorithm === 4 ? p256PublicKey : xwingPublicKey,
+    encryptionPublicKey: () => publicKey,
     verify,
     async seal(recipient, plaintext, context) {
       const recipientBytes = bytes(recipient);
       const message = bytes(plaintext);
-      const suite = recipientBytes.length === 1216 ? xwingSuite
-        : recipientBytes.length === 65 ? p256Suite : null;
-      if(!suite) throw new Error('Unsupported HPKE recipient key length');
       try {
-        const sender = await suite.createSenderContext({
-          recipientPublicKey: await suite.kem.deserializePublicKey(recipientBytes), info: bytes(context)});
+        if(recipientBytes.length !== 1216) throw new Error('Unsupported HPKE recipient key length');
+        const sender = await xwingSuite.createSenderContext({
+          recipientPublicKey: await xwingSuite.kem.deserializePublicKey(recipientBytes), info: bytes(context)});
         return {encapsulatedKey: bytes(sender.enc), ciphertext: bytes(await sender.seal(message, bytes(context)))};
       } finally { message.fill(0); plaintext.fill(0); }
     },
     async open(enc, ciphertext, context) {
       const encBytes = bytes(enc);
-      const isXWing = encBytes.length === 1120;
-      const suite = isXWing ? xwingSuite : encBytes.length === 65 ? p256Suite : null;
-      if(!suite) throw new Error('Unsupported HPKE encapsulated key length');
-      const recipientKey = isXWing ? xwingPair.privateKey : p256Pair.privateKey;
-      const receiver = await suite.createRecipientContext({recipientKey, enc: encBytes, info: bytes(context)});
+      if(encBytes.length !== 1120) throw new Error('Unsupported HPKE encapsulated key length');
+      const receiver = await xwingSuite.createRecipientContext({recipientKey: pair.privateKey, enc: encBytes, info: bytes(context)});
       return bytes(await receiver.open(bytes(ciphertext), bytes(context)));
     },
     destroy() {
-      xwingPair.privateKey.bytes.fill(0);
+      pair.privateKey.bytes.fill(0);
     }
   };
 }

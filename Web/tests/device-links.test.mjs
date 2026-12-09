@@ -80,3 +80,16 @@ test('link opening clears its source secrets and ends its worker on success and 
     }
   } finally { globalThis.Worker = original; source?.fill(0); }
 });
+
+test('link inputs are bounded by Diem\'s response, grant and request limits', () => {
+  const {openInput, respondInput} = diemLinkProtocol;
+  assert.equal(openInput(new Uint8Array(262_144)).response.length, 262_144);
+  assert.throws(() => openInput(new Uint8Array(262_145)), TypeError);
+  const input = {code: 'code', domain: 'example.org', request: new Uint8Array(4096), profile: new Uint8Array(260_992),
+    applications: {'org.example.app': new Uint8Array(260_992)}};
+  assert.equal(respondInput(input).profile.length, 260_992);
+  for(const change of [{request: new Uint8Array(4097)}, {profile: new Uint8Array(260_993)},
+    {applications: {'org.example.app': new Uint8Array(260_993)}}]) {
+    assert.throws(() => respondInput({...input, ...change}), TypeError);
+  }
+});

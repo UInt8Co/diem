@@ -44,6 +44,15 @@ export async function run() {
     const matching = structuredClone(code); matching[2] = new Uint8Array(await crypto.subtle.digest('SHA-256', encoding));
     await rejects(() => diem.deviceLink.inspect(base64url(encode(matching)), encoding), 'invalid request even with matching digest');
   }
+  // Diem links to X-Wing recipients only: a legacy P-256 recipient is refused on both sides.
+  const p256 = await crypto.subtle.generateKey({name: 'ECDH', namedCurve: 'P-256'}, true, ['deriveBits']);
+  const legacy = decode(nativeRequest);
+  legacy[3] = new Uint8Array(encode({0: 'Diem/key', 1: 3, 2: 3, 3: 4, 4: new Uint8Array(await crypto.subtle.exportKey('raw', p256.publicKey))}));
+  const legacyRequest = new Uint8Array(encode(legacy));
+  const legacyCode = structuredClone(code); legacyCode[2] = new Uint8Array(await crypto.subtle.digest('SHA-256', legacyRequest));
+  await rejects(() => diem.deviceLink.inspect(base64url(encode(legacyCode)), legacyRequest), 'P-256 recipient inspected');
+  await rejects(() => diem.deviceLink.respond({code: base64url(encode(legacyCode)), request: legacyRequest, profile: [], domain: 'example.org'}),
+    'P-256 recipient answered');
   const future = decode(nativeRequest); future[99] = 'future'; future['org.example.app'] = 1;
   const extended = new Uint8Array(encode(future));
   const futureCode = structuredClone(code); futureCode[2] = new Uint8Array(await crypto.subtle.digest('SHA-256', extended));
@@ -52,8 +61,8 @@ export async function run() {
   const input = {code: nativeParameter, request: substituted.request, profile: [], domain: 'example.org'};
   await rejects(() => diem.deviceLink.respond(input), 'respond checks the request digest');
   await rejects(() => diem.deviceLink.respond({...input, request: nativeRequest, seed: new Uint8Array(31)}), 'seed length');
-  await rejects(() => diem.deviceLink.respond({...input, request: nativeRequest, applications: {'org.example.app': new Uint8Array(65537)}}), 'field bounds');
-  for(const response of [new Uint8Array(65537), [256]]) {
+  await rejects(() => diem.deviceLink.respond({...input, request: nativeRequest, applications: {'org.example.app': new Uint8Array(260_993)}}), 'field bounds');
+  for(const response of [new Uint8Array(262_145), [256]]) {
     const begun = await diem.deviceLink.begin('Bounds');
     await rejects(() => diem.deviceLink.open(begun.session, response), 'response bounds');
     await rejects(() => diem.deviceLink.open(begun.session, []), 'failure is fatal for the session');

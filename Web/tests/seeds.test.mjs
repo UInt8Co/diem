@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import {identityContext, mlDSAIdentityContext, seeds} from '../seeds.js';
 import {rawIdentityKey, sign, verify} from '../crypto-support.js';
+import {sha256} from '@noble/hashes/sha2.js';
 
 const api = seeds();
 const hex = value => Buffer.from(value).toString('hex');
@@ -102,4 +103,44 @@ test('generation clears unreturned entropy when randomness fails', () => {
     assert.throws(() => api.generate());
     assert.ok(input.every(byte => byte === 0));
   } finally { crypto.getRandomValues = random; }
+});
+
+const successions = JSON.parse(await readFile(new URL('../../Tests/Vectors/identity-succession.json', import.meta.url)));
+
+test('a seed succession matches the committed statement and legacy signature and returns only after Diem verifies it', async() => {
+  const vector = successions.vectors.find(entry => entry.name === 'seed-ed25519-to-mlDSA65');
+  const entropy = Buffer.from(vector.entropy, 'hex'), predecessorKey = Buffer.from(vector.predecessorKey, 'hex');
+  let verified;
+  // Stands in for the WASM export: splits the record and checks both signatures in JavaScript.
+  const exports = {async verifyIdentitySuccession(record, crypto) {
+    verified = record;
+    const bytes = Uint8Array.from(record), statement = bytes.subarray(5, 5 + vector.statement.length / 2);
+    const first = bytes.subarray(5 + statement.length + 3, 5 + statement.length + 3 + 64);
+    const second = bytes.subarray(5 + statement.length + 3 + 64 + 4);
+    assert.equal(await crypto.verify(rawIdentityKey(predecessorKey), statement, first), true);
+    assert.equal(await crypto.verify(rawIdentityKey(Buffer.from(vector.successorKey, 'hex')), statement, second), true);
+    return {predecessor: hex(sha256(predecessorKey)), successor: hex(sha256(Buffer.from(vector.successorKey, 'hex')))};
+  }};
+  try {
+    const {record, successor} = await seeds(exports).succession(entropy, predecessorKey);
+    assert.equal(hex(successor.publicKey), vector.successorKey);
+    assert.deepEqual(Array.from(record), verified);
+    // The statement and Ed25519 signature are deterministic; ML-DSA-65 signing is hedged.
+    const signed = 5 + vector.statement.length / 2 + 3 + 64;
+    assert.equal(hex(record.subarray(5, 5 + vector.statement.length / 2)), vector.statement);
+    assert.equal(hex(record.subarray(0, signed)), vector.record.slice(0, 2 * signed));
+    assert.equal(record.length, vector.record.length / 2);
+    successor.signer.destroy?.();
+    // The seed's own ML-DSA-65 identity, another seed's key and a failed verification all reject.
+    await assert.rejects(() => seeds(exports).succession(entropy, successor.publicKey), /identityMismatch/);
+    await assert.rejects(() => seeds(exports).succession(Buffer.alloc(32, 9), predecessorKey), /identityMismatch/);
+    await assert.rejects(() => seeds({verifyIdentitySuccession: async() => { throw new Error('invalidSignature'); }})
+      .succession(entropy, predecessorKey), /invalidSignature/);
+  } finally { entropy.fill(0); }
+});
+
+test('legacyCutoff is Diem\'s LegacyCutoff.time', async() => {
+  const {legacyCutoff} = await import('../client.js');
+  const source = await readFile(new URL('../../Sources/Diem/Keys.swift', import.meta.url), 'utf8');
+  assert.equal(legacyCutoff, Number(source.match(/static let time[^=]*= ([0-9_]+)/)[1].replaceAll('_', '')));
 });

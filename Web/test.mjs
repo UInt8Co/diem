@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {chromium, webkit} from '@playwright/test';
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 const supported = [chromium, webkit];
 const requested = process.argv.slice(2);
 const engines = requested.length ? requested.map(name => {
@@ -33,6 +34,8 @@ const server = createServer(async(req, res) => {
     res.end(await readFile(web + path));
   } catch { res.writeHead(404); res.end(); }
 });
+// Node's WebCrypto has ML-DSA-65 devices, which the browsers under test lack.
+execFileSync(process.execPath, ['--no-warnings', `${web}tests/node-link.mjs`], {stdio: 'inherit'});
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 try {
@@ -64,7 +67,7 @@ try {
       console.log(`PASS ${engine.name()} profiles/hosting/custody ${shared ? 'SharedWorker' : 'DedicatedWorker'}`);
     }
     const persistence = engine === webkit ? 'IndexedDB persistence in Window and DedicatedWorker, SharedWorker DataCloneError canary and in-memory custody' : 'IndexedDB persistence in all realms';
-    console.log(`PASS ${engine.name()} Window, DedicatedWorker and SharedWorker: profile verification of Diem's vectors and independently signed profiles, lapse reporting and application fields, profile hosting, PoW, cancellation and transport bounds, ML-DSA-65 seed identities (legacy Ed25519 restore), non-extractable ML-DSA-65 or P-384 devices signing low-S and stored P-256 devices, ${persistence}, device-link round trips and rejection.`);
+    console.log(`PASS ${engine.name()} Window, DedicatedWorker and SharedWorker: profile verification of Diem's vectors and independently signed profiles, lapse reporting and application fields, profile hosting, PoW, cancellation and transport bounds, ML-DSA-65 seed identities (legacy Ed25519 restore), identity successions against Diem's vectors and made by seeds.succession, non-extractable ML-DSA-65 or P-384 devices signing low-S and stored P-256 devices, ${persistence}, device-link round trips and rejection.`);
     await (await import('./tests/device-link-runner.mjs')).runDeviceLinkTests(page, engine.name());
     await browser.close(); browser = undefined;
   }

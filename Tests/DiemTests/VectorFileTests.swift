@@ -98,4 +98,24 @@ import Testing
       }
     }
   }
+
+  /// Diem Web's `seeds.succession`, made in a browser (Ed25519 by WebCrypto, ML-DSA-65 hedged
+  /// by @noble/post-quantum), verifies natively and matches the seed's native succession.
+  @Test func webIdentitySuccessionVerifies() async throws {
+    struct Fixture: Decodable { let entropy, predecessorKey, record: String }
+    let fixture = try Self.load("web-identity-succession.json", as: Fixture.self)
+    let record = Self.bytes(fixture.record)
+    let succession = try await IdentitySuccession(verifying: record, using: backend)
+    #expect(succession.encoding == record)
+    #expect(succession.predecessor.key.encoding == Self.bytes(fixture.predecessorKey))
+    let seed = try IdentitySeed(entropy: Self.bytes(fixture.entropy))
+    let (native, _) = try await seed.succession(of: succession.predecessor, using: backend)
+    #expect(native.statement == succession.statement)
+    #expect(native.predecessorSignature == succession.predecessorSignature)
+    var altered = record
+    altered[altered.count - 1] ^= 1
+    await #expect(throws: DiemError.invalidSignature) {
+      try await IdentitySuccession(verifying: altered, using: backend)
+    }
+  }
 }

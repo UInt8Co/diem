@@ -21,7 +21,7 @@ export async function runDeviceLinkTests(page, engine) {
     assert.equal(result.realm, 'worker');
     console.log(`PASS ${engine} device link ${shared ? 'SharedWorker' : 'DedicatedWorker'}`);
   }
-  console.log(`PASS ${engine} device link Window, DedicatedWorker and SharedWorker: native requests, canonical records, request binding, bounds and rejection.`);
+  console.log(`PASS ${engine} device link Window, DedicatedWorker and SharedWorker: native requests, canonical records, request binding, Diem's 262,144-byte response and 260,992-byte grant bounds, P-256 recipient and other rejection.`);
   await crossOriginLink(page.context().browser(), engine);
 }
 

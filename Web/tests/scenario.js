@@ -4,6 +4,7 @@ import {exerciseProfiles} from './profiles.js';
 import {exerciseSeeds} from './seeds.js';
 import {owner} from './signers.js';
 import {exerciseLinkCustody} from './link-custody.js';
+import {exerciseSuccession} from './succession.js';
 
 function check(condition, message) { if(!condition) throw new Error(message); }
 async function rejects(action) {
@@ -32,6 +33,7 @@ export async function run({engine, realm}) {
   await exerciseProfiles({diem, check, rejects, alice, base});
   await exerciseHosting({diem, check, base, alice, bob});
   await exerciseSeeds({diem, check, rejects, base, absent, engine, realm});
+  await exerciseSuccession({diem, check, rejects});
   await exerciseLinkCustody(diem, check, rejects, absent, {engine, realm});
   check(Object.keys(globalThis).every(name => !/diem|bridge|swift/i.test(name)), 'Global bridge callbacks leaked');
   absent(alice.seed); absent(bob.seed);

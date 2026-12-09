@@ -62,7 +62,7 @@ async function linkCustody(diem, check, rejects, absent, context) {
     } finally { begun.session.destroy(); }
   }
   const failed = await diem.deviceLink.begin('Failure is fatal');
-  await rejects(() => diem.deviceLink.open(failed.session, new Uint8Array(65537)));
+  await rejects(() => diem.deviceLink.open(failed.session, new Uint8Array(262_145)));
   await rejects(() => diem.deviceLink.open(failed.session, []));
   failed.session.destroy();
   const cancelled = await diem.deviceLink.begin('Cancelled');
