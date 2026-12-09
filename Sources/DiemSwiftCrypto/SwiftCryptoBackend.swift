@@ -6,7 +6,8 @@ import Foundation
 ///
 /// P-384 is verify-and-restore only: the algorithm exists for hardware keys, so generating
 /// one throws ``Diem/DiemError/unsupportedAlgorithm``. So does generating a key of a legacy
-/// algorithm; legacy keys are restored from their secrets only.
+/// algorithm or sealing to a legacy recipient; legacy keys are restored from their secrets
+/// only, to verify and to open what was sealed to them.
 public struct SwiftCryptoBackend: CryptoBackend {
   public init() {}
 
@@ -20,20 +21,19 @@ public struct SwiftCryptoBackend: CryptoBackend {
   public func makePrivateKey(
     _ algorithm: PublicKey.Algorithm, for purpose: PublicKey.Purpose, restoring raw: [UInt8]?
   ) async throws -> PrivateKey {
-    // Legacy keys are restored, never generated.
-    guard raw != nil || !algorithm.isLegacy else { throw DiemError.unsupportedAlgorithm }
     return try normalized(.invalidKey) {
       switch algorithm {
       case .ed25519:
-        let key = try raw.map { try Curve25519.Signing.PrivateKey(rawRepresentation: $0) }
-          ?? Curve25519.Signing.PrivateKey()
+        // Legacy keys are restored, never generated.
+        guard let raw else { throw DiemError.unsupportedAlgorithm }
+        let key = try Curve25519.Signing.PrivateKey(rawRepresentation: raw)
         return try PrivateKey(
           publicKey: PublicKey(purpose: purpose, algorithm: algorithm, rawRepresentation: Array(key.publicKey.rawRepresentation)),
           protection: .software, rawRepresentation: Array(key.rawRepresentation)
         ) { try Array(key.signature(for: $0)) }
       case .p256:
-        let key = try raw.map { try P256.Signing.PrivateKey(rawRepresentation: $0) }
-          ?? P256.Signing.PrivateKey()
+        guard let raw else { throw DiemError.unsupportedAlgorithm }
+        let key = try P256.Signing.PrivateKey(rawRepresentation: raw)
         return try PrivateKey(
           publicKey: PublicKey(purpose: purpose, algorithm: algorithm, rawRepresentation: Array(key.publicKey.x963Representation)),
           protection: .software, rawRepresentation: Array(key.rawRepresentation)
@@ -99,13 +99,12 @@ public struct SwiftCryptoBackend: CryptoBackend {
   public func makeEncryptionKey(
     _ algorithm: EncryptionPublicKey.Algorithm, restoring raw: [UInt8]?
   ) async throws -> EncryptionPrivateKey {
-    // Legacy keys are restored, never generated.
-    guard raw != nil || !algorithm.isLegacy else { throw DiemError.unsupportedAlgorithm }
     return try normalized(.invalidKey) {
       switch algorithm {
       case .x25519:
-        let key = try raw.map { try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: $0) }
-          ?? Curve25519.KeyAgreement.PrivateKey()
+        // Legacy keys are restored, never generated.
+        guard let raw else { throw DiemError.unsupportedAlgorithm }
+        let key = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: raw)
         return try EncryptionPrivateKey(
           publicKey: EncryptionPublicKey(algorithm: algorithm, rawRepresentation: Array(key.publicKey.rawRepresentation)),
           protection: .software, rawRepresentation: Array(key.rawRepresentation)
@@ -117,8 +116,8 @@ public struct SwiftCryptoBackend: CryptoBackend {
           }
         }
       case .p256:
-        let key = try raw.map { try P256.KeyAgreement.PrivateKey(rawRepresentation: $0) }
-          ?? P256.KeyAgreement.PrivateKey()
+        guard let raw else { throw DiemError.unsupportedAlgorithm }
+        let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: raw)
         return try EncryptionPrivateKey(
           publicKey: EncryptionPublicKey(algorithm: algorithm, rawRepresentation: Array(key.publicKey.x963Representation)),
           protection: .software, rawRepresentation: Array(key.rawRepresentation)
@@ -154,24 +153,14 @@ public struct SwiftCryptoBackend: CryptoBackend {
     async throws -> SealedBox
   {
     try normalized(.encryptionFailed) {
-      var sender: HPKE.Sender
-      switch key.algorithm {
-      case .x25519:
-        sender = try HPKE.Sender(
-          recipientKey: Curve25519.KeyAgreement.PublicKey(rawRepresentation: key.rawRepresentation),
-          ciphersuite: .Curve25519_SHA256_ChachaPoly, info: Data(context))
-      case .p256:
-        sender = try HPKE.Sender(
-          recipientKey: P256.KeyAgreement.PublicKey(x963Representation: key.rawRepresentation),
-          ciphersuite: .P256_SHA256_AES_GCM_256, info: Data(context))
-      case .xWing:
-        guard #available(macOS 26, iOS 26, watchOS 26, tvOS 26, visionOS 26, *) else {
-          throw DiemError.unsupportedAlgorithm
-        }
-        sender = try HPKE.Sender(
-          recipientKey: XWingMLKEM768X25519.PublicKey(rawRepresentation: key.rawRepresentation),
-          ciphersuite: .XWingMLKEM768X25519_SHA256_AES_GCM_256, info: Data(context))
+      // Legacy recipients are opened, never sealed to.
+      guard key.algorithm == .xWing else { throw DiemError.unsupportedAlgorithm }
+      guard #available(macOS 26, iOS 26, watchOS 26, tvOS 26, visionOS 26, *) else {
+        throw DiemError.unsupportedAlgorithm
       }
+      var sender = try HPKE.Sender(
+        recipientKey: XWingMLKEM768X25519.PublicKey(rawRepresentation: key.rawRepresentation),
+        ciphersuite: .XWingMLKEM768X25519_SHA256_AES_GCM_256, info: Data(context))
       return try SealedBox(
         encapsulatedKey: Array(sender.encapsulatedKey),
         ciphertext: Array(sender.seal(plaintext, authenticating: context)))

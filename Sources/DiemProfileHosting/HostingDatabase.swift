@@ -428,10 +428,12 @@ actor HostingDatabase {
       throw HostingProblem(.nameTaken, status: 409, detail: "Names already held", labels: taken)
     }
     try validateProof(proof, profile: profile, labels: p.labels, held: held, configuration: c)
+    // The predecessor's updates count too, and the commit carries them to the successor,
+    // so a chain of successions shares one identity's hourly limit.
     let countRow = try await sql.raw("""
       SELECT COUNT(*) AS count, MIN(u.accepted) AS oldest
       FROM hosting_updates u JOIN hosting_profiles p ON p.identity = u.identity
-      WHERE u.identity = \(bind: p.identity) AND p.expires >= \(bind: p.expiryFloor)
+      WHERE u.identity IN (\(bind: p.identity), \(bind: predecessor)) AND p.expires >= \(bind: p.expiryFloor)
         AND u.accepted > \(bind: p.nowSigned - 3600)
       """).first()!
     if try countRow.decode(column: "count", as: Int.self) >= c.maxUpdatesPerIdentityPerHour {
@@ -456,7 +458,9 @@ actor HostingDatabase {
 
   /// Re-runs every transfer check and, in one transaction, moves the predecessor's names
   /// to the successor: the predecessor's claims, profile and updates are deleted, the
-  /// succession is recorded, and the successor's profile and claims are stored.
+  /// succession is recorded, and the successor's profile and claims are stored. The
+  /// predecessor's updates in the past hour move to the successor, which keeps the hourly
+  /// limit across a chain of successions.
   func transfer(_ body: HostingSuccession, label: String, proof: String?,
     configuration c: DiemProfileHostingConfiguration, now: UInt64
   ) async throws -> HostingReceipt {
@@ -474,6 +478,10 @@ actor HostingDatabase {
           try await sql.raw("COMMIT").run()
           return answer
         }
+        let inherited = try await sql.raw("""
+          SELECT accepted FROM hosting_updates
+          WHERE identity = \(bind: predecessor) AND accepted > \(bind: p.nowSigned - 3600)
+          """).all().map { try $0.decode(column: "accepted", as: Int64.self) }
         try await Self.purge(predecessor, on: sql)
         try await sql.raw("""
           INSERT INTO hosting_successions (predecessor, successor, accepted)
@@ -481,6 +489,9 @@ actor HostingDatabase {
           """).run()
         try await sql.raw("DELETE FROM hosting_updates WHERE identity = \(bind: p.identity) AND accepted <= \(bind: p.nowSigned - 3600)").run()
         try await Self.store(profile, p, on: sql)
+        for accepted in inherited {
+          try await sql.raw("INSERT INTO hosting_updates (identity, accepted) VALUES (\(bind: p.identity), \(bind: accepted))").run()
+        }
         try fault?()
         try await sql.raw("COMMIT").run()
         return p.answer

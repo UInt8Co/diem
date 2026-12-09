@@ -47,11 +47,12 @@ import Testing
     let clock: TestBackend
   }
 
-  func withHost(bits: Int = 4, at time: UInt64 = LegacyCutoff.time - 3_600,
+  func withHost(bits: Int = 4, updates: Int = 12, at time: UInt64 = LegacyCutoff.time - 3_600,
     _ body: @Sendable (Harness) async throws -> Void
   ) async throws {
     let clock = TestBackend(now: time)
     let host = try await DiemProfileHosting(configuration: .init(domain: "id.example",
+      maxUpdatesPerIdentityPerHour: updates,
       proofOfWork: .init(baseBits: bits, bitsPerShorterCharacter: 0)),
       databasePath: ":memory:", now: { clock.now })
     let router = Router()
@@ -202,6 +203,26 @@ import Testing
       #expect(try await h.client.profile(at: "alice") == successor.profile.encoding)
       // The successor publishes as usual.
       try await h.client.publish(try await successor.updating(successor.profile.fields))
+    }
+  }
+
+  @Test func aSuccessionChainSharesTheHourlyUpdateLimit() async throws {
+    try await withHost(updates: 2) { h in
+      let (_, second, first) = try await fixture(held: ["alice"], listed: ["alice"], h)
+      try await h.client.transfer(second.profile, succession: first, via: .name("alice"))
+      // The predecessor's publication moved with its names: the successor has used both.
+      let key = try await IdentityPrivateKey.generate(using: h.clock)
+      let next = try await IdentitySuccession(from: second.identityKey!, to: key)
+      let third = try await identity(["alice"], .mlDSA65, identityKey: key, clock: h.clock)
+      let before = try await h.host.database.snapshot()
+      await problem(.rateLimited) {
+        try await h.client.transfer(third.profile, succession: next, via: .name("alice"))
+      }
+      #expect(try await h.host.database.snapshot() == before)
+      // An hour later the chain may continue.
+      h.clock.advance(by: 3_601)
+      try await h.client.transfer(third.profile, succession: next, via: .name("alice"))
+      #expect(try await h.client.profile(at: "alice") == third.profile.encoding)
     }
   }
 

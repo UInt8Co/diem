@@ -70,6 +70,26 @@ import Testing
     #expect(await server.successors == [predecessor.id: successor.id])
   }
 
+  /// The fake host answers no apex transfer, as the server does, and verifies the
+  /// signatures of what it is given.
+  @Test func theFakeHostRefusesApexTransfersAndForgedProfiles() async throws {
+    let (server, client) = host()
+    let (_, successor, succession) = try await fixture(held: ["alice"], listed: ["alice"], at: client)
+    let body = try HostingSuccession(succession: succession, profile: successor.profile)
+    let apex = try await server.send(.init(method: .put,
+      url: "https://id.example/.well-known/diem/hosting/succession", body: body.encoding))
+    #expect(apex.status == 404)
+    var bytes = successor.profile.encoding
+    bytes[bytes.count - 1] ^= 1
+    let forged = try ProfileRecord(encoding: bytes)
+    let forgedBody = try HostingSuccession(succession: succession, profile: forged)
+    let refused = try await server.send(.init(method: .put,
+      url: "https://alice.id.example/.well-known/diem/hosting/succession", body: forgedBody.encoding))
+    #expect(refused.status == 422 && String(decoding: refused.body, as: UTF8.self).contains("invalid-profile"))
+    await problem(.invalidProfile) { try await client.publish(forged) }
+    #expect(try await client.profile(at: "alice") != successor.profile.encoding)
+  }
+
   @Test func unlistedNamesAreReleased() async throws {
     let (_, client) = host()
     let (_, successor, succession) = try await fixture(

@@ -79,7 +79,11 @@ import Testing
       }
       let key = try await backend.restoredEncryptionKey(algorithm)
       let restored = try await backend.makeEncryptionKey(algorithm, restoring: key.rawRepresentation)
-      let box = try await backend.seal([1, 2], to: key.publicKey, context: [3])
+      // Legacy recipients open what was sealed to them but are never sealed to.
+      await #expect(throws: DiemError.unsupportedAlgorithm) {
+        try await backend.seal([1, 2], to: key.publicKey, context: [3])
+      }
+      let box = try LegacySealing.seal([1, 2], to: key.publicKey, context: [3])
       #expect(try await restored.open(box, context: [3]) == [1, 2])
     }
   }
@@ -137,7 +141,9 @@ import Testing
   @Test(arguments: EncryptionPublicKey.Algorithm.allCases)
   func sealedBoxesOpenOnlyWithTheirContext(algorithm: EncryptionPublicKey.Algorithm) async throws {
     let key = try await backend.restoredEncryptionKey(algorithm)
-    let box = try await backend.seal([1, 2, 3], to: key.publicKey, context: [9])
+    let box = algorithm.isLegacy
+      ? try LegacySealing.seal([1, 2, 3], to: key.publicKey, context: [9])
+      : try await backend.seal([1, 2, 3], to: key.publicKey, context: [9])
     #expect(try await key.open(box, context: [9]) == [1, 2, 3])
     await #expect(throws: DiemError.decryptionFailed) { try await key.open(box, context: [8]) }
   }

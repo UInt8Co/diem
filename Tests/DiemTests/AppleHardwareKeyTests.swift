@@ -2,6 +2,7 @@
   import CryptoKit
   import Diem
   import DiemSwiftCrypto
+  import DiemTesting
   import Foundation
   import Security
   import Testing
@@ -59,7 +60,7 @@
       let agreement = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: accessControl(.privateKeyUsage))
       let encryption = try EncryptionPrivateKey(secureEnclaveReference: agreement.dataRepresentation)
       #expect(encryption.publicKey.algorithm == .p256 && encryption.protection == .hardware)
-      let box = try await backend.seal(message, to: encryption.publicKey, context: context)
+      let box = try LegacySealing.seal(message, to: encryption.publicKey, context: context)
       #expect(try await encryption.open(box, context: context) == message)
     }
 

@@ -80,11 +80,13 @@ The host accepts when the succession verifies and its successor is the profile's
 identity key, the profile passes every check of an ordinary publication (except that it
 need not list the request's name), the predecessor holds the request's name with a live
 profile, and every listed name is held by the predecessor or the successor or is free;
-only free names need a proof, and the successor's claim and update limits apply. It runs
-the cheap checks first, verifies both signatures off-actor within the same bounded
-concurrency, then re-checks everything in one transaction that deletes the predecessor's
-claims, profile and update rows, records the succession and stores the successor's profile
-and claims. A name is never unclaimed in between, and names the profile does not list are
+only free names need a proof, and the successor's claim limit applies. The hourly update
+limit counts the predecessor's and the successor's updates together, and the transfer
+carries the predecessor's updates of the past hour to the successor, so a chain of
+successions shares one identity's limit. It runs the cheap checks first, verifies both
+signatures off-actor within the same bounded concurrency, then re-checks everything in one
+transaction that deletes the predecessor's claims, profile and update rows, records the
+succession and stores the successor's profile, claims and inherited updates. A name is never unclaimed in between, and names the profile does not list are
 released. A failed transfer changes nothing.
 
 Recorded successions are final and are never purged: every later publication or transfer

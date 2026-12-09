@@ -80,7 +80,10 @@ let package = Package(
     ),
     .target(
       name: "DiemTesting",
-      dependencies: ["Diem", "DiemSwiftCrypto", "DiemProfileHostingClient"]
+      dependencies: [
+        "Diem", "DiemSwiftCrypto", "DiemProfileHostingClient",
+        .product(name: "Crypto", package: "swift-crypto"),
+      ]
     ),
     .executableTarget(name: "DiemVectors", dependencies: ["DiemSwiftCrypto"]),
     .testTarget(name: "DiemTests", dependencies: ["DiemTesting", "DiemSwiftCrypto"]),

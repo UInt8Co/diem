@@ -38,6 +38,9 @@ public protocol CryptoBackend: Sendable {
   ) async throws -> EncryptionPrivateKey
 
   /// `plaintext` sealed to `key`. `context` is both the HPKE info and the associated data.
+  ///
+  /// A backend seals to no legacy recipient (``EncryptionPublicKey/Algorithm/isLegacy``) and
+  /// throws ``DiemError/unsupportedAlgorithm`` for one.
   func seal(_ plaintext: [UInt8], to key: EncryptionPublicKey, context: [UInt8]) async throws
     -> SealedBox
 }

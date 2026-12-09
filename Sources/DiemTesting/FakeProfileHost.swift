@@ -6,14 +6,14 @@ import Foundation
 /// An in-memory profile host at `id.example` for tests of hosting clients.
 ///
 /// It serves the hosting policy (with apex support), name status and profiles for child
-/// names and the apex, and accepts publications under the hosting rules: identical
-/// re-publication, increasing revisions, first-come claims and proof of work at ``bits``
-/// leading zero bits. Its JSON, proof header and base64url handling are written
+/// names and the apex, and accepts publications under the hosting rules: a profile whose
+/// certificates and signature verify, identical re-publication,
+/// increasing revisions, first-come claims and proof of work at ``bits`` leading zero bits. Its JSON, proof header and base64url handling are written
 /// independently of the client's, so tests exercise the wire format rather than shared code.
 ///
 /// It also accepts name transfers on identity succession
-/// (`PUT https://<label>.id.example/.well-known/diem/hosting/succession`) as the hosting
-/// protocol describes them: one atomic move of the predecessor's names, finality for the
+/// (`PUT https://<label>.id.example/.well-known/diem/hosting/succession`, child names only)
+/// as the hosting protocol describes them: one atomic move of the predecessor's names, finality for the
 /// recorded predecessor, and the legacy cutoff (``Diem/LegacyCutoff``) by the clock the test
 /// supplies. From the cutoff it also refuses ordinary publications whose identity key or
 /// signing device key is legacy.
@@ -80,10 +80,11 @@ public actor FakeProfileHost: HostingHTTPClient {
           "requiredBits": bits])
       }
     }
+    // Transfers go to a child name the predecessor holds; the apex answers none.
     if acceptsSuccession, request.method == .put, path == "/.well-known/diem/hosting/succession",
-      host == domain || host.hasSuffix("." + domain)
+      host.hasSuffix("." + domain)
     {
-      let label = host == domain ? "@" : String(host.dropLast(domain.count + 1))
+      let label = String(host.dropLast(domain.count + 1))
       guard !label.contains(".") else { return .init(status: 404) }
       return await transfer(request, at: label)
     }
@@ -97,7 +98,9 @@ public actor FakeProfileHost: HostingHTTPClient {
       guard let profile = claims[label] else { return .init(status: 404) }
       return .init(status: 200, body: request.method == .head ? [] : profile.encoding)
     }
-    let profile = try ProfileRecord(encoding: request.body ?? [])
+    guard let profile = await verified(request.body ?? []) else {
+      return problem("invalid-profile", status: 422)
+    }
     let names = hostedNames(profile)
     if successors[profile.id] != nil { return problem("identity-succeeded", status: 409) }
     if LegacyCutoff.isClosed(at: clock()), isLegacy(profile) {
@@ -138,9 +141,12 @@ public actor FakeProfileHost: HostingHTTPClient {
       let profileBytes = try? map[3]!.bytesValue(),
       let succession = try? await IdentitySuccession(verifying: successionBytes,
         using: SwiftCryptoBackend()),
-      let profile = try? ProfileRecord(encoding: profileBytes),
-      succession.successor.id == profile.id
+      let candidate = try? ProfileRecord(encoding: profileBytes),
+      succession.successor.id == candidate.id
     else { return problem("invalid-succession", status: 422) }
+    guard let profile = await verified(profileBytes) else {
+      return problem("invalid-profile", status: 422)
+    }
     let predecessor = succession.predecessor.id
     let names = hostedNames(profile)
     if successors[predecessor] == profile.id, revisions[profile.id] == profile {
@@ -181,6 +187,15 @@ public actor FakeProfileHost: HostingHTTPClient {
     for name in names { claims[name] = profile }
     revisions[profile.id] = profile
     return published(profile, names: names)
+  }
+
+  /// The profile, when it decodes and its certificates and signature verify (at its own
+  /// validity's start, so tests keep their own clocks); nil otherwise.
+  func verified(_ bytes: [UInt8]) async -> ProfileRecord? {
+    guard let profile = try? ProfileRecord(encoding: bytes),
+      (try? await profile.verify(using: SwiftCryptoBackend(), at: profile.validity.notBefore)) != nil
+    else { return nil }
+    return profile
   }
 
   func hostedNames(_ profile: ProfileRecord) -> [String] {
