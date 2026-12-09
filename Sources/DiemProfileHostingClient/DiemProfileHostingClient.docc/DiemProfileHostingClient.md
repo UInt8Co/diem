@@ -72,6 +72,41 @@ domain, with the same retained-name selection and release behavior as child name
 The low-level `via` parameter supports that same flow;
 a removed name cannot be the request host while other hosted names remain listed.
 
+### Transfer on identity succession
+
+When an identity replaces its key with an `IdentitySuccession`, its names move to the
+successor in one request instead of a release followed by a new claim.
+``ProfileHostingClient/transfer(_:succession:via:proofs:solver:)`` sends a
+``HostingSuccession`` (the succession and the successor's profile, at most 262,144 bytes) with
+`PUT https://<label>.<domain>/.well-known/diem/hosting/succession`, where the predecessor
+holds `<label>`, and the `Diem-Hosting-Proof` header as on a profile PUT. The answer is a
+publication's receipt. The client transfers only at a host whose policy lists
+`"succession": true` (``HostingPolicy/succession``), and refuses locally with
+``ProfileHostingError/successionUnsupported``, with
+``ProfileHostingError/successionMismatch`` when the succession's successor is not the
+profile's identity key, and with ``ProfileHostingError/tooLarge``. At a host without support,
+publish a revision of the predecessor without the names and then the successor's profile;
+that path leaves a window in which the names are free.
+
+The host verifies the succession and the profile as an ordinary publication. Names the
+predecessor or successor holds need no proof; other new names do, and a `proof-required`
+refusal is solved and retried once as for `publish`. Names the profile does not list are
+released. The host commits atomically: a name belongs to the predecessor until the commit
+and to the successor after it. It records the predecessor for good, so its later
+publications and transfers are refused, while repeating the identical transfer returns the
+same receipt. Refusals specific to transfers:
+
+| Status | Code | When |
+| --- | --- | --- |
+| 422 | `invalid-succession` | undecodable body, bad signature, legacy successor, successor not the profile's key, or no live predecessor profile at the request's name |
+| 403 | `succession-closed` | a legacy predecessor at or after `LegacyCutoff.time` |
+| 409 | `identity-succeeded` | a recorded predecessor publishes or transfers again |
+| 422 | `legacy-algorithm` | from `LegacyCutoff.time`, a publication or transfer whose identity key or signing device key is legacy |
+
+The last also applies to ordinary publications; stored legacy profiles are still served.
+Other codes (`name-taken`, `proof-required`, `too-many-claims`, `stale-revision`,
+`rate-limited`, `too-large`, `busy`) keep their meaning.
+
 ### Caller responsibilities
 
 Supply a concrete ``HostingHTTPClient`` for fetch, URLSession or another platform
@@ -140,6 +175,7 @@ equality and hashing. No networking, platform cryptography or worker pool is bui
 
 - ``ProfileHostingClient``
 - ``HostingPublication``
+- ``HostingSuccession``
 - ``HostingTarget``
 - ``HostingPolicy``
 - ``HostedName``

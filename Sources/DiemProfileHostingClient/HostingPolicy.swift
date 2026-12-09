@@ -31,6 +31,10 @@ public struct HostingPolicy: Sendable, Equatable {
   /// Whether this host serves its own domain's profile. Defaults to false on the wire.
   public let apex: Bool
   public let names: Names?
+  /// Whether this host accepts a name transfer on identity succession
+  /// (``ProfileHostingClient/transfer(_:succession:via:proofs:)``). Defaults to false on the
+  /// wire.
+  public let succession: Bool
   public var servesChildNames: Bool { names != nil }
 
   public init(json: [UInt8], domain: DomainName) throws(ProfileHostingError) {
@@ -41,6 +45,10 @@ public struct HostingPolicy: Sendable, Equatable {
       guard case .bool(let enabled) = value else { throw .invalidResponse }
       apex = enabled
     } else { apex = false }
+    if let value = fields["succession"] {
+      guard case .bool(let enabled) = value else { throw .invalidResponse }
+      succession = enabled
+    } else { succession = false }
     let keys = ["labelPattern", "maxClaimsPerIdentity", "maxUpdatesPerIdentityPerHour",
       "claimGraceAfterExpiry", "proofOfWork"]
     let count = keys.filter { fields[$0] != nil }.count

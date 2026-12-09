@@ -46,7 +46,8 @@ diem-record =
   device-link-code /
   device-link-context /
   device-link-grant /
-  device-link-response
+  device-link-response /
+  hosting-succession
 
 ; ---------------------------------------------------------------------------------------
 ; Shared values
@@ -410,5 +411,22 @@ device-link-response = {
   0: bstr .size 1120,              ; X-Wing encapsulation
   1: bstr .size (16..261008),      ; ciphertext of a device-link-grant, with its tag
   diem-extensions<1>,
+  application-fields,
+}
+
+; ---------------------------------------------------------------------------------------
+; Profile hosting — Sources/DiemProfileHostingClient/HostingSuccession.swift
+; ---------------------------------------------------------------------------------------
+
+; The body of a name transfer, sent with
+; PUT https://<label>.<domain>/.well-known/diem/hosting/succession: the successor's
+; profile and the succession that authorizes moving the predecessor's names to it. At
+; most 262,144 bytes. The succession's successor must be the profile's identity key.
+hosting-succession = {
+  0: "Diem/hosting-succession",
+  1: 1,
+  2: bstr .cbor identity-succession,
+  3: bstr .cbor profile,           ; the successor's profile, as an ordinary publication
+  diem-extensions<3>,
   application-fields,
 }
