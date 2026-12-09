@@ -5,20 +5,57 @@
   import Security
 
   extension PrivateKey {
-    /// A new P-256 signing key for `purpose` generated inside the Secure Enclave, and the
-    /// opaque reference that restores it on this device. P-256 is not post-quantum.
+    /// A new ML-DSA-65 signing key for `purpose` generated inside the Secure Enclave, and the
+    /// opaque reference that restores it on this device.
+    ///
+    /// Throws ``Diem/DiemError/unsupportedAlgorithm`` before OS 26 or without a Secure
+    /// Enclave. Store the reference with its algorithm: ``init(secureEnclaveReference:algorithm:for:)``
+    /// needs both.
     public static func secureEnclave(
       for purpose: PublicKey.Purpose, accessControl: SecAccessControl
     ) throws -> (key: PrivateKey, reference: Data) {
-      guard SecureEnclave.isAvailable else { throw DiemError.unsupportedAlgorithm }
-      let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: accessControl)
+      guard #available(macOS 26, iOS 26, watchOS 26, tvOS 26, visionOS 26, *),
+        SecureEnclave.isAvailable
+      else { throw DiemError.unsupportedAlgorithm }
+      let key = try SecureEnclave.MLDSA65.PrivateKey(accessControl: accessControl)
       return (try PrivateKey(key, purpose: purpose), key.dataRepresentation)
     }
 
     /// The Secure Enclave signing key for `purpose` that `reference` names on this device.
-    public init(secureEnclaveReference reference: Data, for purpose: PublicKey.Purpose) throws {
+    ///
+    /// `algorithm` is the one the reference was stored with: ``Diem/PublicKey/Algorithm/mlDSA65``,
+    /// or ``Diem/PublicKey/Algorithm/p256`` to restore a legacy key, which Diem no longer
+    /// generates. Any other algorithm throws ``Diem/DiemError/unsupportedAlgorithm``; a
+    /// reference that does not restore as `algorithm` throws ``Diem/DiemError/invalidKey``.
+    public init(
+      secureEnclaveReference reference: Data, algorithm: PublicKey.Algorithm,
+      for purpose: PublicKey.Purpose
+    ) throws {
+      switch algorithm {
+      case .mlDSA65:
+        guard #available(macOS 26, iOS 26, watchOS 26, tvOS 26, visionOS 26, *) else {
+          throw DiemError.unsupportedAlgorithm
+        }
+        let key = try normalized(.invalidKey) {
+          try SecureEnclave.MLDSA65.PrivateKey(dataRepresentation: reference)
+        }
+        try self.init(key, purpose: purpose)
+      case .p256:
+        let key = try normalized(.invalidKey) {
+          try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: reference)
+        }
+        try self.init(key, purpose: purpose)
+      case .ed25519, .p384:
+        throw DiemError.unsupportedAlgorithm
+      }
+    }
+
+    @available(macOS 26, iOS 26, watchOS 26, tvOS 26, visionOS 26, *)
+    private init(_ key: SecureEnclave.MLDSA65.PrivateKey, purpose: PublicKey.Purpose) throws {
       try self.init(
-        SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: reference), purpose: purpose)
+        publicKey: PublicKey(purpose: purpose, algorithm: .mlDSA65, rawRepresentation: Array(key.publicKey.rawRepresentation)),
+        protection: .hardware, rawRepresentation: nil
+      ) { try Array(key.signature(for: $0)) }
     }
 
     private init(_ key: SecureEnclave.P256.Signing.PrivateKey, purpose: PublicKey.Purpose) throws {
@@ -30,19 +67,16 @@
   }
 
   extension EncryptionPrivateKey {
-    /// A new P-256 encryption key generated inside the Secure Enclave, and the opaque
-    /// reference that restores it on this device. P-256 is not post-quantum.
-    public static func secureEnclave(accessControl: SecAccessControl) throws
-      -> (key: EncryptionPrivateKey, reference: Data)
-    {
-      guard SecureEnclave.isAvailable else { throw DiemError.unsupportedAlgorithm }
-      let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: accessControl)
-      return (try EncryptionPrivateKey(key), key.dataRepresentation)
-    }
-
-    /// The Secure Enclave encryption key that `reference` names on this device.
+    /// The legacy P-256 Secure Enclave encryption key that `reference` names on this device.
+    ///
+    /// Diem no longer creates these keys and refuses to seal to them. Restore one only to open
+    /// what was sealed to it, such as a stored ``Diem/SealedIdentitySeed``, and re-seal it to
+    /// an X-Wing key from ``keychainXWing(accessControl:accessGroup:)``.
     public init(secureEnclaveReference reference: Data) throws {
-      try self.init(SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: reference))
+      let key = try normalized(.invalidKey) {
+        try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: reference)
+      }
+      try self.init(key)
     }
 
     private init(_ key: SecureEnclave.P256.KeyAgreement.PrivateKey) throws {
