@@ -1,16 +1,22 @@
-// BIP 39 recovery words and Diem identity-seed derivation (Ed25519), checked against
-// Diem's Tests/Vectors/identity-seed.json.
+// BIP 39 recovery words and Diem identity-seed derivation (ML-DSA-65 for new identities,
+// Ed25519 to restore legacy ones), checked against Diem's Tests/Vectors/identity-seed.json.
 import {sha256} from '@noble/hashes/sha2.js';
-import {identityPublicKey, importIdentity} from './crypto-support.js';
+import {ED25519, ML_DSA_65, identityPublicKey, importIdentity, importMLDSAIdentity} from './crypto-support.js';
 import {seedWords} from './seed-words.js';
 
-// Canonical CBOR {0:"Diem/identity-seed", 1:1, 2:1, 3:1} (Ed25519).
-export const identityContext = new Uint8Array([
+// Canonical CBOR {0:"Diem/identity-seed", 1:1, 2:1, 3:algorithm}: the HKDF info.
+const context = algorithm => new Uint8Array([
   0xa4, 0, 0x72, 0x44, 0x69, 0x65, 0x6d, 0x2f, 0x69, 0x64, 0x65, 0x6e, 0x74,
-  0x69, 0x74, 0x79, 0x2d, 0x73, 0x65, 0x65, 0x64, 1, 1, 2, 1, 3, 1
+  0x69, 0x74, 0x79, 0x2d, 0x73, 0x65, 0x65, 0x64, 1, 1, 2, 1, 3, algorithm
 ]);
-const keyPrefix = new Uint8Array([
-  0xa5, 0, 0x68, 0x44, 0x69, 0x65, 0x6d, 0x2f, 0x6b, 0x65, 0x79, 1, 3, 2, 1, 3, 1, 4, 0x58, 0x20
+/** The HKDF info of Ed25519 identities. */
+export const identityContext = context(ED25519);
+/** The HKDF info of ML-DSA-65 identities. */
+export const mlDSAIdentityContext = context(ML_DSA_65);
+// Canonical CBOR {0:"Diem/key", 1:3, 2:1 (identity), 3:algorithm, 4:raw}, up to the raw bytes.
+const keyPrefix = (algorithm, length) => new Uint8Array([
+  0xa5, 0, 0x68, 0x44, 0x69, 0x65, 0x6d, 0x2f, 0x6b, 0x65, 0x79, 1, 3, 2, 1, 3, algorithm, 4,
+  ...(length < 256 ? [0x58, length] : [0x59, length >> 8, length & 0xff])
 ]);
 const indices = new Map(seedWords.map((word, index) => [word, index]));
 
@@ -89,21 +95,26 @@ export function seeds() {
     words,
     async identity(entropy, expected) {
       requireEntropy(entropy);
+      // An expected key names its algorithm (byte 16 of the encoding); new identities are ML-DSA-65.
+      const algorithm = expected == null ? ML_DSA_65 : expected[16];
+      if(algorithm !== ED25519 && algorithm !== ML_DSA_65) throw new Error('identityMismatch');
       const input = new Uint8Array(entropy);
       let baseKey, secret;
       try {
         baseKey = await crypto.subtle.importKey('raw', input, 'HKDF', false, ['deriveBits']);
         secret = new Uint8Array(await crypto.subtle.deriveBits({name: 'HKDF', hash: 'SHA-256',
-          salt: new Uint8Array(), info: identityContext}, baseKey, 256));
-        const raw = await identityPublicKey(secret);
-        const publicKey = new Uint8Array(keyPrefix.length + raw.length);
-        publicKey.set(keyPrefix); publicKey.set(raw, keyPrefix.length);
+          salt: new Uint8Array(), info: context(algorithm)}, baseKey, 256));
+        const raw = await identityPublicKey(secret, algorithm);
+        const head = keyPrefix(algorithm, raw.length);
+        const publicKey = new Uint8Array(head.length + raw.length);
+        publicKey.set(head); publicKey.set(raw, head.length);
         if(expected != null && (!(expected instanceof Uint8Array || Array.isArray(expected)) ||
           expected.length !== publicKey.length || !publicKey.every((byte, index) => byte === expected[index]))) {
           throw new Error('identityMismatch');
         }
         const id = Array.from(sha256(publicKey), byte => byte.toString(16).padStart(2, '0')).join('');
-        return {publicKey, id, signer: await importIdentity(secret)};
+        const signer = algorithm === ED25519 ? await importIdentity(secret) : await importMLDSAIdentity(secret);
+        return {publicKey, id, signer};
       } finally { input.fill(0); secret?.fill(0); baseKey = undefined; }
     }
   };

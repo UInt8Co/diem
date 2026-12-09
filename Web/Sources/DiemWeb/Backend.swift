@@ -5,11 +5,13 @@ import JavaScriptEventLoop
 /// A ``CryptoBackend`` whose keys stay in JavaScript, usually as WebCrypto keys.
 ///
 /// `crypto` supplies `random(count)`, `publicKey(role)` (`"identity"` or `"device"`: raw
-/// Ed25519 or SEC1 P-256 bytes), `sign(role, message)` and `verify(key, message, signature)`.
-/// Restoring an identity from its seed uses `restorePublicKey(raw)` and
-/// `signRestored(raw, message)`; HPKE uses `encryptionPublicKey()`, `seal(recipient,
-/// plaintext, context)` and `open(encapsulatedKey, ciphertext, context)`. An operation
-/// needs only the callbacks it reaches. Diem owns every certificate, profile and wire rule.
+/// key bytes, whose length names the algorithm, see ``signingAlgorithm(keyLength:)``),
+/// `sign(role, message)` and `verify(key, message, signature)`. Restoring an identity from
+/// its seed uses `restorePublicKey(raw, algorithm)` and `signRestored(raw, message,
+/// algorithm)` with Diem's algorithm code (Ed25519 or ML-DSA-65); HPKE uses
+/// `encryptionPublicKey()`, `seal(recipient, plaintext, context)` and `open(encapsulatedKey,
+/// ciphertext, context)`. An operation needs only the callbacks it reaches. Diem owns every
+/// certificate, profile and wire rule.
 ///
 /// The WASM target is single-threaded; each call retains its own callbacks.
 public struct BrowserBackend: CryptoBackend, @unchecked Sendable {
@@ -23,32 +25,51 @@ public struct BrowserBackend: CryptoBackend, @unchecked Sendable {
 
   public func randomBytes(count: Int) -> [UInt8] { bytes(crypto.random!(count)) }
 
+  /// The algorithm of the key `crypto.publicKey(role)` returns, from its length.
+  public func signingAlgorithm(role: String) throws(DiemError) -> PublicKey.Algorithm {
+    guard let algorithm = DiemWeb.signingAlgorithm(keyLength: bytes(crypto.publicKey!(role)).count) else {
+      throw .unsupportedAlgorithm
+    }
+    return algorithm
+  }
+
+  /// The key in JavaScript for `purpose`, which must be of `algorithm`; or, with
+  /// `rawRepresentation`, an Ed25519 or ML-DSA-65 identity restored from its seed.
   public func makePrivateKey(_ algorithm: PublicKey.Algorithm, for purpose: PublicKey.Purpose,
     restoring rawRepresentation: [UInt8]?) async throws -> PrivateKey {
     if let rawRepresentation {
-      guard algorithm == .ed25519, purpose == .identity else { throw DiemError.unsupportedAlgorithm }
-      let raw = bytes(try await JSPromise(crypto.restorePublicKey!(rawRepresentation).object!)!.value)
-      return try PrivateKey(publicKey: PublicKey(purpose: purpose, algorithm: .ed25519,
+      guard algorithm == .ed25519 || algorithm == .mlDSA65, purpose == .identity else {
+        throw DiemError.unsupportedAlgorithm
+      }
+      let code = Int(algorithm.rawValue)
+      let raw = bytes(try await JSPromise(crypto.restorePublicKey!(rawRepresentation, code).object!)!.value)
+      return try PrivateKey(publicKey: PublicKey(purpose: purpose, algorithm: algorithm,
         rawRepresentation: raw), protection: .software, rawRepresentation: rawRepresentation) { message in
-        bytes(try await JSPromise(crypto.signRestored!(rawRepresentation, message).object!)!.value)
+        bytes(try await JSPromise(crypto.signRestored!(rawRepresentation, message, code).object!)!.value)
       }
     }
-    guard algorithm == (purpose == .identity ? .ed25519 : .p256) else { throw DiemError.unsupportedAlgorithm }
     let role = purpose == .identity ? "identity" : "device"
+    guard try signingAlgorithm(role: role) == algorithm else { throw DiemError.unsupportedAlgorithm }
     let raw = bytes(crypto.publicKey!(role))
     return try PrivateKey(publicKey: PublicKey(purpose: purpose, algorithm: algorithm,
       rawRepresentation: raw), protection: .nonExportable, rawRepresentation: nil) { message in
-      let value = try await JSPromise(crypto.sign!(role, message).object!)!.value
-      let signature = bytes(value)
-      return algorithm == .p256 ? try P256Signature.normalize(signature) : signature
+      let signature = bytes(try await JSPromise(crypto.sign!(role, message).object!)!.value)
+      switch algorithm {
+      case .p256: return try P256Signature.normalize(signature)
+      case .p384: return try P384Signature.normalize(signature)
+      case .ed25519, .mlDSA65: return signature
+      }
     }
   }
 
-  /// Strict for P-256: Diem passes only low-S signatures, normalizing a stored record's
-  /// high-S signature first.
+  /// Strict for P-256 and P-384: Diem passes only low-S signatures, normalizing a stored
+  /// record's high-S P-256 signature first.
   public func isValidSignature(_ signature: [UInt8], for message: [UInt8], by key: PublicKey) async throws -> Bool {
-    guard key.algorithm == .ed25519 || key.algorithm == .p256 else { throw DiemError.unsupportedAlgorithm }
-    if key.algorithm == .p256, !P256Signature.isCanonical(signature) { return false }
+    switch key.algorithm {
+    case .p256: guard P256Signature.isCanonical(signature) else { return false }
+    case .p384: guard P384Signature.isCanonical(signature) else { return false }
+    case .ed25519, .mlDSA65: break
+    }
     return try await JSPromise(crypto.verify!(
       key.rawRepresentation, message, signature).object!)!.value.boolean!
   }
@@ -72,6 +93,18 @@ public struct BrowserBackend: CryptoBackend, @unchecked Sendable {
     guard key.algorithm == .xWing || key.algorithm == .p256 else { throw DiemError.unsupportedAlgorithm }
     let box = try await JSPromise(crypto.seal!(key.rawRepresentation, plaintext, context).object!)!.value.object!
     return SealedBox(encapsulatedKey: bytes(box.encapsulatedKey), ciphertext: bytes(box.ciphertext))
+  }
+}
+
+/// The signing algorithm of a raw public key of `keyLength` bytes: 32 Ed25519, 65 P-256,
+/// 97 P-384 or 1952 ML-DSA-65.
+public func signingAlgorithm(keyLength: Int) -> PublicKey.Algorithm? {
+  switch keyLength {
+  case 32: .ed25519
+  case 65: .p256
+  case 97: .p384
+  case 1952: .mlDSA65
+  default: nil
   }
 }
 

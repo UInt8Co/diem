@@ -65,13 +65,14 @@ for(const name of ['diem.js', 'device-link-worker.js', 'diem.wasm', 'diem.d.ts',
     }
   }
 }
-// Budgets include recovery words, HPKE and Ed25519 public derivation.
-// The worker also derives public identity keys when checking transferred seeds. Its budget
-// also covers device-link v2's X-Wing (ML-KEM-768 + X25519) from @noble/post-quantum, which
-// takes it from 128 KB to 152,366 bytes with a single @noble/curves and @noble/hashes (see
-// pnpm-workspace.yaml); 155,000 leaves about 2% headroom.
+// Budgets include recovery words, HPKE, Ed25519 public derivation and ML-DSA-65 (derivation,
+// signing and the one verification path, from @noble/post-quantum), which takes diem.js from
+// 119,857 to 140,739 bytes. The worker also derives public identity keys when checking
+// transferred seeds and covers device-link v2's X-Wing (ML-KEM-768 + X25519); with ML-DSA-65 it
+// goes from 152,366 to 163,780 bytes, with a single @noble/curves and @noble/hashes (see
+// pnpm-workspace.yaml). Each budget is about 1% above the measured size.
 if(files['diem.wasm'].bytes > 480_000 || files['diem.wasm.br'].bytes > 170_000 ||
-  files['diem.js'].bytes > 135_000 || files['device-link-worker.js'].bytes > 155_000) {
+  files['diem.js'].bytes > 142_000 || files['device-link-worker.js'].bytes > 165_500) {
   throw new Error('Web artifact exceeds its size budget; inspect before releasing.');
 }
 const source = {repository: 'https://github.com/UInt8Co/diem',

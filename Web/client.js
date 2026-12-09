@@ -1,6 +1,6 @@
 // Diem's JavaScript API over a runtime's BridgeJS exports. An application's runtime spreads
 // this object into its own client and adds its operations.
-import {deviceKeys} from './crypto-support.js';
+import {deviceKeys, verify} from './crypto-support.js';
 import {seeds} from './seeds.js';
 import {hosting} from './hosting.js';
 import {deviceLink} from './device-links.js';
@@ -14,6 +14,7 @@ export function diemClient(exports, wasmURL, {deviceLinkProtocol, deviceLinkWork
   return {
     seeds: seeds(),
     deviceKeys,
+    verify,
     hosting: hosting(exports),
     deviceLink: deviceLink(exports, wasmURL, deviceLinkProtocol, deviceLinkWorker)
   };
