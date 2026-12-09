@@ -87,6 +87,7 @@ const algorithms = new Map<bigint, { format: string; alg: Algorithm | EcdsaParam
   [1n, { format: "raw", alg: { name: "Ed25519" } }],
   [2n, { format: "raw", alg: { name: "ECDSA", namedCurve: "P-256", hash: "SHA-256" } }],
   [5n, { format: "raw-public", alg: { name: "ML-DSA-65" } }],
+  [7n, { format: "raw", alg: { name: "ECDSA", namedCurve: "P-384", hash: "SHA-384" } }],
 ]);
 function signingKey(encodedKey: Uint8Array, purpose: bigint) {
   const key = record(decode(encodedKey), 5);
@@ -117,9 +118,20 @@ function isAcceptedP256(sig: Uint8Array, policy: Policy): boolean {
   const s = bytesToBigInt(sig.subarray(32, 64));
   return r > 0n && r < P256_N && s > 0n && s <= (policy === "fresh" ? P256_HALF_N : P256_N - 1n);
 }
+// P-384 never had a high-S era: its signatures are low-S under every policy.
+const P384_N = 0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973n;
+function isCanonicalP384(sig: Uint8Array): boolean {
+  if (sig.length !== 96) return false;
+  const r = bytesToBigInt(sig.subarray(0, 48));
+  const s = bytesToBigInt(sig.subarray(48, 96));
+  return r > 0n && r < P384_N && s > 0n && s <= P384_N >> 1n;
+}
 async function verify(encodedKey: Uint8Array, purpose: bigint, message: Uint8Array, signature: Uint8Array, policy: Policy) {
   const { format, alg, raw } = signingKey(encodedKey, purpose);
-  if (alg.name === "ECDSA" && !isAcceptedP256(signature, policy)) return false;
+  if (alg.name === "ECDSA") {
+    const p384 = (alg as EcKeyImportParams).namedCurve === "P-384";
+    if (!(p384 ? isCanonicalP384(signature) : isAcceptedP256(signature, policy))) return false;
+  }
   const imported = await crypto.subtle.importKey(format as "raw", new Uint8Array(raw), alg, false, ["verify"]);
   return crypto.subtle.verify(alg, imported, new Uint8Array(signature), new Uint8Array(message));
 }
@@ -197,6 +209,78 @@ for (const map of ["a12000", "a1614100", "a163636f6d00", "a1410000"]) {
   assertThrows(() => record(decode(hex(map)), 0));
 }
 console.log(`Verified ${fixture.vectors.length} Diem v5 vectors with WebCrypto.`);
+
+// P-384 device under an ML-DSA-65 identity; its high-S twin fails under both policies.
+const p384 = JSON.parse(await Deno.readTextFile(new URL("../Tests/Vectors/p384.json", import.meta.url)));
+assert(p384.protocol === "Diem/v5");
+for (const v of p384.vectors) {
+  const identityKey = hex(v.identityKey), deviceKey = hex(v.deviceKey);
+  assert(equal(await hash(identityKey), hex(v.identityID)) && equal(await hash(deviceKey), hex(v.deviceID)));
+  assert(signingKey(identityKey, 1n).raw.length === 1952 && signingKey(deviceKey, 2n).raw.length === 97);
+  const certificate = hex(v.certificateMessage), content = hex(v.contentMessage), proof = hex(v.proofMessage);
+  assert(signingKey(deviceKey, 2n).alg.name === "ECDSA");
+  for (const policy of ["stored", "fresh"] as Policy[]) {
+    await verifySigned(identityKey, 1n, certificate, hex(v.certificateSignature), policy);
+    await verifySigned(deviceKey, 2n, content, hex(v.contentSignature), policy);
+    await verifySigned(deviceKey, 2n, proof, hex(v.proofSignature), policy);
+    assert(isCanonicalP384(hex(v.contentSignature)) && isCanonicalP384(hex(v.proofSignature)));
+    for (const [message, signature] of [[content, v.highS.contentSignature], [proof, v.highS.proofSignature]]) {
+      assert(!isCanonicalP384(hex(signature)));
+      // The twin is a valid ECDSA signature that Diem's low-S rule refuses.
+      assert(!await verify(deviceKey, 2n, message, hex(signature), policy));
+      const { raw, alg } = signingKey(deviceKey, 2n);
+      const key = await crypto.subtle.importKey("raw", new Uint8Array(raw), alg, false, ["verify"]);
+      assert(await crypto.subtle.verify(alg, key, new Uint8Array(hex(signature)), new Uint8Array(message)));
+    }
+  }
+  // The profile and proof carry exactly those messages and signatures.
+  const stored = tagged(hex(v.profile), "Diem/profile", 5, 5n);
+  assert(equal(bytes(stored[2]), identityKey));
+  const storedContent = record(decode(bytes(stored[4])), 2);
+  assert(equal(bytes(storedContent[0]), content) && equal(bytes(storedContent[1]), hex(v.contentSignature)));
+  const twin = tagged(hex(v.highS.profile), "Diem/profile", 5, 5n);
+  assert(equal(bytes(record(decode(bytes(twin[4])), 2)[1]), hex(v.highS.contentSignature)));
+  assert(equal(bytes(record(decode(hex(v.proof)), 2)[1]), hex(v.proofSignature)));
+  assert(equal(bytes(record(decode(hex(v.highS.proof)), 2)[1]), hex(v.highS.proofSignature)));
+}
+console.log(`Verified ${p384.vectors.length} P-384 vectors with WebCrypto.`);
+
+// Identity successions: both identity keys signed the statement; altered records fail.
+const successions = JSON.parse(await Deno.readTextFile(new URL("../Tests/Vectors/identity-succession.json", import.meta.url)));
+assert(successions.protocol === "Diem/identity-succession/1");
+function openSuccession(encoded: Uint8Array) {
+  assert(encoded.length <= successions.maximumBytes);
+  const envelope = record(decode(encoded), 3);
+  const statement = bytes(envelope[0]);
+  const s = tagged(statement, "Diem/identity-succession", 4, 1n);
+  const predecessor = bytes(s[2]), successor = bytes(s[3]);
+  // Ed25519 (1) and P-256 (2) are legacy: never a successor.
+  const legacy = (key: Uint8Array) => [1n, 2n].includes(record(decode(key), 5)[3] as bigint);
+  assert(!equal(signingKey(predecessor, 1n).raw, signingKey(successor, 1n).raw) && !legacy(successor));
+  return { statement, predecessor, successor, a: bytes(envelope[1]), b: bytes(envelope[2]) };
+}
+async function verifySuccession(encoded: Uint8Array) {
+  const { statement, predecessor, successor, a, b } = openSuccession(encoded);
+  return await verify(predecessor, 1n, statement, a, "fresh") && await verify(successor, 1n, statement, b, "fresh");
+}
+let largest = 0;
+for (const v of successions.vectors) {
+  const encoded = hex(v.record);
+  largest = Math.max(largest, encoded.length);
+  const s = openSuccession(encoded);
+  assert(equal(s.statement, hex(v.statement)) && equal(s.predecessor, hex(v.predecessorKey)));
+  assert(equal(s.successor, hex(v.successorKey)) && equal(s.a, hex(v.predecessorSignature)));
+  assert(equal(s.b, hex(v.successorSignature)) && await verifySuccession(encoded));
+  const tampered = s.statement.slice(); tampered[tampered.length - 1] ^= 1;
+  assert(!await verify(s.predecessor, 1n, tampered, s.a, "fresh") && !await verify(s.successor, 1n, tampered, s.b, "fresh"));
+}
+assert(largest > 8192 && largest <= successions.maximumBytes);
+for (const v of successions.invalid) {
+  let accepted = false;
+  try { accepted = await verifySuccession(hex(v.record)); } catch { accepted = false; }
+  assert(!accepted);
+}
+console.log(`Verified ${successions.vectors.length} identity successions and ${successions.invalid.length} refused ones with WebCrypto.`);
 
 // Identity seeds: BIP 39 English words over the entropy, HKDF-SHA256 seeds per algorithm.
 const words = (await Deno.readTextFile(new URL("../Sources/Diem/PaperWords.swift", import.meta.url)))

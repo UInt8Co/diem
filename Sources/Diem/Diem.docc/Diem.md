@@ -34,7 +34,11 @@ encodings are not accepted, so identities and stored profiles require fresh stat
 
 This is wire version 5: `Diem/profile` and `Diem/profile-content` are version 5 and
 `Diem/proof` version 4. `Tests/Vectors/diem-v5.json` holds cross-language vectors, which
-`Scripts/verify-vectors.ts` checks independently with WebCrypto. `CDDL/diem.cddl` describes
+`Scripts/verify-vectors.ts` checks independently with WebCrypto. It is frozen: it holds the
+only Ed25519 and P-256 signed records, and backends no longer generate those keys, so it
+cannot be regenerated. New vectors go in their own files, written by `diem-vectors`:
+`p384.json` (a P-384 device under an ML-DSA-65 identity, and its high-S twin, which must
+fail) and `identity-succession.json` (successions, and altered records that must fail). `CDDL/diem.cddl` describes
 every record in RFC 8610 CDDL, with the extension rules applications use to type their
 own fields. CI checks it against the code: `CDDLSampleTests` writes encodings from Diem's
 encoders, and altered ones its decoders reject, for `Scripts/check-cddl.rb`.
@@ -155,7 +159,9 @@ There is no default algorithm. New identities use ML-DSA-65; Ed25519 derivation 
 restores an existing legacy identity so it can migrate. P-256 and P-384 identity
 derivation is unsupported. These are recovery words, not a BIP 39 wallet seed.
 `identityKey(matching:using:)` checks the derived key against a trusted profile.
-`Tests/Vectors/identity-seed.json` holds cross-language vectors.
+`Tests/Vectors/identity-seed.json` holds cross-language vectors: derivations, and seeds
+sealed to X-Wing (`xwingSealed`, which the Android receiver opens) next to the older seeds
+sealed to P-256, kept only to test opening.
 
 ``SealedIdentitySeed`` encrypts the entropy to an encryption key for storage or transfer.
 The record `{0:"Diem/sealed-identity-seed",1:1,2:identity,3:recipient,4:encapsulatedKey,5:ciphertext}`

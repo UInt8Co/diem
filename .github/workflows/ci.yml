@@ -39,11 +39,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Fetch BouncyCastle for the Java X-Wing receiver
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/bcprov.jar" \
+            https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.83/bcprov-jdk18on-1.83.jar
+          echo "82cf3a2af766c3bc874f6d36b9f20a8b99a8f09762dc776e8a227a45d8daaafb  $RUNNER_TEMP/bcprov.jar" | sha256sum -c -
       - name: Verify independent WebCrypto and Java receivers
         run: |
           deno check Scripts/verify-vectors.ts
           deno run --allow-read Scripts/verify-vectors.ts
-          deno run --allow-read --allow-run --allow-write Scripts/verify-hpke-vectors.ts
+          BCPROV_JAR="$RUNNER_TEMP/bcprov.jar" deno run --allow-read --allow-run --allow-write --allow-env=BCPROV_JAR Scripts/verify-hpke-vectors.ts
 
   # The release workflow also checks WebKit and publishes; this job gates pull requests.
   web:

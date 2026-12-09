@@ -14,6 +14,8 @@ import Testing
         let seed, identityKey: [String: String]
         struct Sealed: Decodable { let encoding, recipientPrivateKey: String }
         let sealed: [Sealed]
+        struct XWingSealed: Decodable { let algorithm, encoding, recipientSeed, recipientPublicKey: String }
+        let xwingSealed: [XWingSealed]
       }
       struct Equivalent: Decodable { let entropy, phrase: String }
       let vectors: [Vector]
@@ -42,6 +44,17 @@ import Testing
       for box in vector.sealed {
         let sealed = try SealedIdentitySeed(encoding: bytes(box.encoding))
         let recipient = try await backend.makeEncryptionKey(.p256, restoring: bytes(box.recipientPrivateKey))
+        #expect(try await sealed.open(with: recipient, using: backend).entropy == seed.entropy)
+      }
+      // Sealed to X-Wing, the only recipient seeds are sealed to now.
+      #expect(vector.xwingSealed.count == 2)
+      for box in vector.xwingSealed {
+        let sealed = try SealedIdentitySeed(encoding: bytes(box.encoding))
+        #expect(sealed.recipient.algorithm == .xWing)
+        #expect(sealed.recipient.rawRepresentation == bytes(box.recipientPublicKey))
+        #expect(String(sealed.identityKey.key.algorithm.rawValue) == box.algorithm)
+        let recipient = try await backend.makeEncryptionKey(.xWing, restoring: bytes(box.recipientSeed))
+        #expect(recipient.publicKey == sealed.recipient)
         #expect(try await sealed.open(with: recipient, using: backend).entropy == seed.entropy)
       }
     }

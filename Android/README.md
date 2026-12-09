@@ -19,8 +19,9 @@ keys as software. Keys that require per-operation authentication are used throug
 application's biometric authorization flow.
 
 `Scripts/verify-hpke-vectors.ts` opens Swift-sealed identity seeds with this receiver and
-checks that it rejects context and key substitution. It needs a Java 17+ JDK and Deno, and
-exercises JCA software. The instrumentation test covers real TEE/StrongBox devices.
+checks that it rejects context and key substitution. The X-Wing entries (`xwingSealed` in
+`Tests/Vectors/identity-seed.json`) also need `BCPROV_JAR` set to `bcprov-jdk18on-1.83.jar`. It
+needs a Java 17+ JDK and Deno, and exercises JCA software. The instrumentation test covers real TEE/StrongBox devices.
 
 Build the library with Gradle 8.11.1 (`gradle -p Android assembleDebug`) and run
 `gradle -p Android connectedDebugAndroidTest` with a physical API 31+ device attached.
