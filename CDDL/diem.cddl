@@ -117,11 +117,16 @@ signing-key-material = (
   ; `signed-message` for the records that also verify high-S. Not post-quantum.
   3: 2, 4: bstr .size 65 //
   ; ML-DSA-65 with an empty context; the post-quantum default.
-  3: 5, 4: bstr .size 1952
+  3: 5, 4: bstr .size 1952 //
+  ; ECDSA P-384 over SHA-384: a SEC1 uncompressed point whose first byte is 0x04;
+  ; 96-byte r‖s signatures, canonical low-S in every record. Only for hardware without
+  ; ML-DSA-65. Not post-quantum.
+  3: 7, 4: bstr .size 97
 )
 
-; The signature algorithms by code, as in `verifies` lists.
-signing-algorithm = 1 / 2 / 5   ; Ed25519, P-256, ML-DSA-65
+; The signature algorithms by code, as in `verifies` lists. Ed25519 and P-256 are legacy:
+; records signed with them verify, and new keys use ML-DSA-65 or P-384.
+signing-algorithm = 1 / 2 / 5 / 7   ; Ed25519, P-256, ML-DSA-65, P-384
 
 ; A public key that others encrypt to with RFC 9180 base-mode HPKE.
 encryption-public-key = encryption-public-key-of<encryption-key-material>
@@ -166,15 +171,17 @@ device-link-recipient-key-material = (
 ; A message and a signature over its exact bytes. The record carries no key; the record
 ; holding it names the signer.
 ;
-; Signers write canonical low-S P-256 signatures. Verifiers accept a high-S P-256
+; Signers write canonical low-S P-256 and P-384 signatures. Verifiers accept a high-S P-256
 ; signature (1 <= s < n) only in a stored record: a device certificate or profile content,
 ; which may predate low-S enforcement and verify exactly as stored, never normalized.
-; A proof is a fresh signature and must be low-S.
+; A proof is a fresh signature and must be low-S. A P-384 signature must be low-S in
+; every record.
 signed-message = signed-message-of<any>
 
 signed-message-of<message> = {
   0: bstr .cbor message,
-  ; 64 bytes for Ed25519 and P-256, 3,309 for ML-DSA-65; checked on verification.
+  ; 64 bytes for Ed25519 and P-256, 3,309 for ML-DSA-65, 96 for P-384; checked on
+  ; verification.
   1: bstr,
   diem-extensions<1>,
   application-fields,
@@ -290,7 +297,7 @@ identity-seed-info = {
   0: "Diem/identity-seed",
   1: 1,
   2: key-purpose-identity,
-  3: 1 / 5,                        ; Ed25519 or ML-DSA-65; P-256 cannot be derived
+  3: 1 / 5,                        ; Ed25519 or ML-DSA-65; P-256 and P-384 cannot be derived
 }
 
 ; A seed's entropy sealed to one encryption key with HPKE.

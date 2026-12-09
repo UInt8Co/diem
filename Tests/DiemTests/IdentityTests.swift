@@ -180,7 +180,7 @@ import Testing
 
   @Test(arguments: PublicKey.Algorithm.allCases)
   func softwareIdentityRestoresFromItsRecoverySecret(algorithm: PublicKey.Algorithm) async throws {
-    let key = try await IdentityPrivateKey.generate(algorithm, using: backend)
+    let key = try await IdentityPrivateKey.restored(algorithm, using: backend)
     let secret = try #require(key.rawRepresentation)
     let restored = try await IdentityPrivateKey(
       backend.makePrivateKey(algorithm, for: .identity, restoring: secret))

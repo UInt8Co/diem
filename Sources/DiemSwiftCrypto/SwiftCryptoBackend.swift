@@ -3,6 +3,9 @@ import Diem
 import Foundation
 
 /// A ``Diem/CryptoBackend`` on Swift Crypto. ML-DSA-65 and X-Wing need OS 26 on Apple platforms.
+///
+/// P-384 is verify-and-restore only: the algorithm exists for hardware keys, so generating
+/// one throws ``Diem/DiemError/unsupportedAlgorithm``.
 public struct SwiftCryptoBackend: CryptoBackend {
   public init() {}
 
@@ -42,12 +45,20 @@ public struct SwiftCryptoBackend: CryptoBackend {
           publicKey: PublicKey(purpose: purpose, algorithm: algorithm, rawRepresentation: Array(key.publicKey.rawRepresentation)),
           protection: .software, rawRepresentation: Array(key.seedRepresentation)
         ) { try Array(key.signature(for: $0)) }
+      case .p384:
+        // P-384 exists for hardware without ML-DSA-65: software only restores it.
+        guard let raw else { throw DiemError.unsupportedAlgorithm }
+        let key = try P384.Signing.PrivateKey(rawRepresentation: raw)
+        return try PrivateKey(
+          publicKey: PublicKey(purpose: purpose, algorithm: algorithm, rawRepresentation: Array(key.publicKey.x963Representation)),
+          protection: .software, rawRepresentation: Array(key.rawRepresentation)
+        ) { try P384Signature.normalize(Array(key.signature(for: $0).rawRepresentation)) }
       }
     }
   }
 
-  /// Strict for P-256: Diem passes only low-S signatures, normalizing a stored record's
-  /// high-S signature first (see `SignaturePolicy`).
+  /// Strict for P-256 and P-384: Diem passes only low-S signatures, normalizing a stored
+  /// record's high-S P-256 signature first (see `SignaturePolicy`).
   public func isValidSignature(_ signature: [UInt8], for message: [UInt8], by key: PublicKey)
     async throws -> Bool
   {
@@ -70,6 +81,14 @@ public struct SwiftCryptoBackend: CryptoBackend {
         }
         return try MLDSA65.PublicKey(rawRepresentation: key.rawRepresentation)
           .isValidSignature(signature, for: message)
+      case .p384:
+        guard P384Signature.isCanonical(signature),
+          let ecdsa = try? P384.Signing.ECDSASignature(rawRepresentation: signature)
+        else {
+          return false
+        }
+        return try P384.Signing.PublicKey(x963Representation: key.rawRepresentation)
+          .isValidSignature(ecdsa, for: message)
       }
     }
   }

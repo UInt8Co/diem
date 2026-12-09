@@ -56,17 +56,27 @@ public struct SignedMessage: Hashable, Sendable {
   /// ``SignaturePolicy``. The default, ``SignaturePolicy/fresh``, requires a canonical
   /// low-S P-256 signature. ``SignaturePolicy/stored`` also accepts the high-S form, which
   /// the backend checks as its low-S equivalent; ``signature`` itself is never changed.
+  /// A P-384 signature must be canonical low-S under either policy. A signature of the
+  /// wrong length for `key`'s algorithm is refused before the backend sees it.
   public func verify(
     by key: PublicKey, using backend: some CryptoBackend, policy: SignaturePolicy = .fresh
   ) async throws {
+    guard signature.count == key.algorithm.signatureLength else {
+      throw DiemError.invalidSignature
+    }
     var signature = signature
-    if key.algorithm == .p256 {
+    switch key.algorithm {
+    case .p256:
       switch policy {
       case .fresh:
         guard P256Signature.isCanonical(signature) else { throw DiemError.invalidSignature }
       case .stored:
         signature = try P256Signature.normalize(signature)
       }
+    case .p384:
+      guard P384Signature.isCanonical(signature) else { throw DiemError.invalidSignature }
+    case .ed25519, .mlDSA65:
+      break
     }
     guard try await backend.isValidSignature(signature, for: message, by: key) else {
       throw DiemError.invalidSignature
@@ -82,7 +92,8 @@ public struct SignedMessage: Hashable, Sendable {
 /// records signed then are still stored and served. A record that is stored and verified
 /// again later must keep verifying exactly as stored, so it accepts both forms; a
 /// signature made for immediate verification has no such history and must be low-S.
-/// Ed25519 and ML-DSA-65 signatures are verified the same way under either policy.
+/// Ed25519 and ML-DSA-65 signatures are verified the same way under either policy, and
+/// P-384 signatures, which no record predates the rule for, must be low-S under both.
 public enum SignaturePolicy: Hashable, Sendable {
   /// A one-shot signature checked when it is made, such as a proof answering a challenge:
   /// P-256 signatures must be canonical low-S.

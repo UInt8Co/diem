@@ -89,13 +89,22 @@ encryption key only opens what is sealed to it. Records accept a key only in the
 own identity key.
 
 New keys are post-quantum by default: ML-DSA-65 for signatures and X-Wing for encryption.
-Ed25519, P-256 and X25519 remain for callers that choose them explicitly, such as
-hardware-backed P-256 keys; they are not post-quantum.
+P-384 (`PublicKey.Algorithm.p384`) is the signing fallback for hardware that cannot hold an
+ML-DSA-65 key; it is not post-quantum and cannot be derived from a seed. Ed25519, P-256 and
+X25519 remain for callers that choose them explicitly, such as hardware-backed P-256 keys;
+they are not post-quantum. `isLegacy` marks Ed25519 and P-256 signing keys and X25519 and
+P-256 encryption keys.
 
-Diem signs P-256 ECDSA signatures canonical low-S (`1 <= s <= floor(n / 2)`), which
-removes the `(r, s)` / `(r, n - s)` malleability. Before it did, P-256 signers such as
+``LegacyCutoff`` names 2027-01-01T00:00:00Z, the protocol-wide time from which
+applications stop accepting fresh uses of legacy keys for the identities they choose. Diem
+does not enforce it: stored records keep verifying after it.
+
+Diem signs P-256 and P-384 ECDSA signatures canonical low-S (`1 <= s <= floor(n / 2)`),
+which removes the `(r, s)` / `(r, n - s)` malleability, and refuses a signature whose length
+does not match its key's algorithm. Before Diem enforced low-S, P-256 signers such as
 WebCrypto and the Secure Enclave produced either form, and records signed then are still
-stored and served. Verification therefore takes a ``SignaturePolicy``:
+stored and served. No P-384 record predates the rule, so P-384 signatures must be low-S
+under every policy. Verification takes a ``SignaturePolicy``:
 
 - ``SignaturePolicy/stored`` for records that are published or stored and verified again
   later — profile content and device certificates, so every ``Profile`` verification,
@@ -107,7 +116,7 @@ stored and served. Verification therefore takes a ``SignaturePolicy``:
   must be low-S.
 
 `SignedMessage.verify(by:using:policy:)` is strict unless the caller names
-``SignaturePolicy/stored``. Either way the backend receives only low-S P-256 signatures,
+``SignaturePolicy/stored``. Either way the backend receives only low-S P-256 and P-384 signatures,
 so a ``CryptoBackend`` may refuse high-S ones.
 
 A ``CryptoBackend`` supplies signatures, verification, encryption and the current time.
@@ -234,6 +243,8 @@ the verified profile and the grant, and runs before any seed is opened.
 - ``SignedMessage``
 - ``SignaturePolicy``
 - ``P256Signature``
+- ``P384Signature``
+- ``LegacyCutoff``
 - ``EncryptionPublicKey``
 - ``EncryptionPrivateKey``
 - ``SealedBox``

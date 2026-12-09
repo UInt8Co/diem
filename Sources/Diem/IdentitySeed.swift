@@ -92,11 +92,11 @@ public struct IdentitySeed: Sendable {
   public var phrase: String { words.joined(separator: " ") }
 
   /// The identity key seed for `algorithm`. Ed25519 and ML-DSA-65 take the 32 derived bytes;
-  /// P-256 throws ``DiemError/unsupportedAlgorithm``.
+  /// P-256 and P-384 throw ``DiemError/unsupportedAlgorithm``.
   func seed(for algorithm: PublicKey.Algorithm) throws(DiemError) -> [UInt8] {
     switch algorithm {
     case .ed25519, .mlDSA65: break
-    case .p256: throw .unsupportedAlgorithm
+    case .p256, .p384: throw .unsupportedAlgorithm
     }
     // HKDF-SHA256 (RFC 5869) with an empty salt, for one 32-byte block.
     var rawEntropy = storage.bytes

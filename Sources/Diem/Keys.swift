@@ -8,6 +8,21 @@ public enum KeyProtection: Sendable, Hashable {
   case hardware
 }
 
+/// The fixed time, 2027-01-01T00:00:00Z, from which applications stop accepting legacy keys
+/// for the identities they choose.
+///
+/// It is protocol, not configuration. Diem itself enforces nothing by it: stored records keep
+/// verifying, and only the application can tell which identities the cutoff covers, so the
+/// application refuses fresh proofs and other uses of a legacy key (``PublicKey/Algorithm/isLegacy``)
+/// from this time on.
+public enum LegacyCutoff {
+  /// 2027-01-01T00:00:00Z in Unix seconds.
+  public static let time: UInt64 = 1_798_761_600
+
+  /// Whether `time`, in Unix seconds, is at or after the cutoff.
+  public static func isClosed(at time: UInt64) -> Bool { time >= Self.time }
+}
+
 /// A public signing key for one purpose.
 public struct PublicKey: Hashable, Sendable {
   /// CBOR field keys.
@@ -36,8 +51,31 @@ public struct PublicKey: Hashable, Sendable {
     /// signatures. Diem signs canonical low-S (`1 <= s <= floor(n / 2)`); stored records
     /// also verify high-S (see ``SignaturePolicy``). Not post-quantum.
     case p256 = 2
-    /// ML-DSA-65 with a 1952-byte public key and an empty context. The post-quantum default.
+    /// ML-DSA-65 with a 1952-byte public key, 3309-byte signatures and an empty context.
+    /// The post-quantum default.
     case mlDSA65 = 5
+    /// ECDSA P-384 over SHA-384, with a 97-byte SEC1 uncompressed key and 96-byte `r‖s`
+    /// signatures, canonical low-S under every ``SignaturePolicy``. Not post-quantum; only
+    /// for hardware that cannot hold ML-DSA-65 keys. It cannot be derived from a seed.
+    case p384 = 7
+
+    /// Whether the algorithm is a legacy one, Ed25519 or P-256: records signed with it keep
+    /// verifying, but new keys use ML-DSA-65 or, in hardware without it, P-384.
+    public var isLegacy: Bool {
+      switch self {
+      case .ed25519, .p256: true
+      case .mlDSA65, .p384: false
+      }
+    }
+
+    /// The exact length of a raw signature.
+    var signatureLength: Int {
+      switch self {
+      case .ed25519, .p256: 64
+      case .mlDSA65: 3309
+      case .p384: 96
+      }
+    }
   }
 
   public let purpose: Purpose
@@ -49,12 +87,13 @@ public struct PublicKey: Hashable, Sendable {
   public init(purpose: Purpose, algorithm: Algorithm, rawRepresentation: [UInt8])
     throws(DiemError)
   {
-    let length = switch algorithm {
-    case .ed25519: 32
-    case .p256: 65
-    case .mlDSA65: 1952
+    let (length, uncompressed) = switch algorithm {
+    case .ed25519: (32, false)
+    case .p256: (65, true)
+    case .mlDSA65: (1952, false)
+    case .p384: (97, true)
     }
-    guard rawRepresentation.count == length, algorithm != .p256 || rawRepresentation[0] == 4 else {
+    guard rawRepresentation.count == length, !uncompressed || rawRepresentation[0] == 4 else {
       throw .invalidKey
     }
     self.purpose = purpose
@@ -114,10 +153,15 @@ public struct PrivateKey: Sendable {
     self.sign = sign
   }
 
-  /// A signature over `message`. P-256 signatures are normalized to canonical low-S form.
+  /// A signature over `message`. P-256 and P-384 signatures are normalized to canonical
+  /// low-S form.
   public func signature(for message: [UInt8]) async throws -> [UInt8] {
     let raw = try await sign(message)
-    return publicKey.algorithm == .p256 ? try P256Signature.normalize(raw) : raw
+    return switch publicKey.algorithm {
+    case .p256: try P256Signature.normalize(raw)
+    case .p384: try P384Signature.normalize(raw)
+    case .ed25519, .mlDSA65: raw
+    }
   }
 }
 
@@ -141,6 +185,15 @@ public struct EncryptionPublicKey: Hashable, Sendable {
     /// X-Wing (ML-KEM-768 with X25519), HKDF-SHA256 and AES-256-GCM. The post-quantum
     /// default.
     case xWing = 6
+
+    /// Whether the algorithm is a legacy one, X25519 or P-256: keys of it still open what
+    /// was sealed to them, but new keys use X-Wing.
+    public var isLegacy: Bool {
+      switch self {
+      case .x25519, .p256: true
+      case .xWing: false
+      }
+    }
   }
 
   public let algorithm: Algorithm

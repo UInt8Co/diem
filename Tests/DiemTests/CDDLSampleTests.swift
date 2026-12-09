@@ -22,8 +22,8 @@ import Testing
     var identities: [TestIdentity] = []
     for algorithm in PublicKey.Algorithm.allCases {
       let identity = try await TestIdentity(fields,
-        identityKey: .generate(algorithm, using: backend),
-        deviceKey: .generate(algorithm, using: backend), using: backend)
+        identityKey: .restored(algorithm, using: backend),
+        deviceKey: .restored(algorithm, using: backend), using: backend)
       identities.append(identity)
       let name = "\(algorithm)"
       try await samples.valid("identity-public-key", "\(name)-identity-key", identity.profile.identityKey.key.encoding, decodeIdentity)
@@ -41,6 +41,14 @@ import Testing
       .replacing(application: .test, .unsigned(1)), decodeDevice)
     try await samples.invalid("device-public-key", "key-short-raw", key.replacing(4, .bytes([4])), decodeDevice)
     try await samples.invalid("device-public-key", "key-version-2", key.replacing(1, .unsigned(2)), decodeDevice)
+    let p384 = try #require(identities.last { $0.deviceKey.publicKey.key.algorithm == .p384 })
+      .deviceKey.publicKey.key
+    try await samples.invalid("device-public-key", "p384-key-96-bytes",
+      p384.encoding.replacing(4, .bytes(Array(p384.rawRepresentation.dropLast()))), decodeDevice)
+    try await samples.invalid("device-public-key", "p384-key-p256-length",
+      p384.encoding.replacing(4, .bytes(Array(p384.rawRepresentation.prefix(65)))), decodeDevice)
+    try await samples.invalid("device-public-key", "key-algorithm-8",
+      key.replacing(3, .unsigned(8)), decodeDevice)
     try await samples.invalid("device-public-key", "key-text-key-not-an-id", key.adding(.text("Not An ID"), .unsigned(1)), decodeDevice)
 
     // Certificates, profiles and proofs.

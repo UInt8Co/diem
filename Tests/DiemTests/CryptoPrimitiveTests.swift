@@ -23,8 +23,8 @@ import Testing
 
   @Test(arguments: PublicKey.Algorithm.allCases)
   func signedMessagesVerifyOnlyAgainstTheirKey(algorithm: PublicKey.Algorithm) async throws {
-    let key = try await backend.makePrivateKey(algorithm, for: .device)
-    let other = try await backend.makePrivateKey(algorithm, for: .device)
+    let key = try await backend.restoredKey(algorithm, for: .device)
+    let other = try await backend.restoredKey(algorithm, for: .device)
     let signed = try await SignedMessage(signing: Array("hello".utf8), with: key)
     let decoded = try SignedMessage(encoding: signed.encoding)
     try await decoded.verify(by: key.publicKey, using: backend)
@@ -40,7 +40,7 @@ import Testing
 
   @Test func softwareKeysRestoreFromTheirSecret() async throws {
     for algorithm in PublicKey.Algorithm.allCases {
-      let key = try await backend.makePrivateKey(algorithm, for: .identity)
+      let key = try await backend.restoredKey(algorithm, for: .identity)
       let restored = try await backend.makePrivateKey(
         algorithm, for: .identity, restoring: key.rawRepresentation)
       #expect(restored.publicKey == key.publicKey && restored.protection == .software)
