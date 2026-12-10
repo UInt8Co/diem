@@ -20,9 +20,13 @@ export async function exerciseSuccession({diem, check, rejects}) {
   // The recovery-words case: the seed's Ed25519 identity moves to its ML-DSA-87 identity.
   const vector = fixture.vectors.find(entry => entry.name === 'seed-ed25519-to-mlDSA87');
   const {record, successor} = await diem.seeds.succession(fromHex(vector.entropy), fromHex(vector.predecessorKey));
-  const statement = vector.statement.length / 2, signed = 5 + statement + 3 + 64;
-  check(hex(record.subarray(5, 5 + statement)) === vector.statement && hex(record.subarray(0, signed)) === vector.record.slice(0, 2 * signed),
-    'Browser succession pins the native statement and Ed25519 signature');
+  // Ed25519 signing may be randomized (Safari on macOS signs through CryptoKit), so the
+  // browser's signature is verified rather than compared with the native one.
+  const statement = vector.statement.length / 2, head = 5 + statement + 3;
+  const predecessorSignature = record.subarray(head, head + 64);
+  check(hex(record.subarray(5, 5 + statement)) === vector.statement && hex(record.subarray(0, head)) === vector.record.slice(0, 2 * head) &&
+    await diem.verify(fromHex(vector.predecessorKey).subarray(-32), record.subarray(5, 5 + statement), predecessorSignature),
+    'Browser succession pins the native statement and signs it with the Ed25519 identity');
   check(hex(successor.publicKey) === vector.successorKey, 'Browser successor is the seed\'s ML-DSA-87 identity');
   const info = await diem.verifyIdentitySuccession(record, crypto);
   check(info.successor === successor.id, 'Browser succession verifies');
