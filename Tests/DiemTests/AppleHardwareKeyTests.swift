@@ -8,8 +8,8 @@
   import Testing
 
   /// Secure Enclave signing keys and Keychain X-Wing keys. These run only on an Apple host;
-  /// a host without a working Secure Enclave or a test runner without a Keychain entitlement
-  /// skips the affected test by returning early.
+  /// a host without a Secure Enclave or a test runner without a Keychain entitlement skips
+  /// the affected test by returning early.
   ///
   /// None restores a reference as another algorithm than its own: CryptoKit traps on that.
   @Suite struct AppleHardwareKeyTests {
@@ -27,13 +27,8 @@
     }
 
     @Test(.enabled(if: AppleHardwareKeyTests.hasSecureEnclave)) func secureEnclaveKeysAreMLDSA65() async throws {
-      let created: (key: PrivateKey, reference: Data)
-      do {
-        created = try PrivateKey.secureEnclave(for: .device, accessControl: accessControl(.privateKeyUsage))
-      } catch DiemError.unsupportedAlgorithm {
-        return  // This Secure Enclave's ML-DSA-65 signatures do not verify (a virtual machine).
-      }
-      let (key, reference) = created
+      let (key, reference) = try PrivateKey.secureEnclave(
+        for: .device, accessControl: accessControl(.privateKeyUsage))
       #expect(key.publicKey.algorithm == .mlDSA65 && key.protection == .hardware)
       #expect(key.rawRepresentation == nil)
       let signature = try await key.signature(for: message)

@@ -16,9 +16,7 @@ application stores only an opaque reference, and for a signing key also its algo
 Each creating call throws ``Diem/DiemError/unsupportedAlgorithm`` before OS 26.
 
 - `PrivateKey.secureEnclave(for:accessControl:)` creates an ML-DSA-65 signing key inside
-  the Secure Enclave (``Diem/KeyProtection/hardware``). It throws
-  ``Diem/DiemError/unsupportedAlgorithm`` where the Secure Enclave's ML-DSA-65 signatures do
-  not verify, as in some virtual machines.
+  the Secure Enclave (``Diem/KeyProtection/hardware``).
   `PrivateKey(secureEnclaveReference:algorithm:for:)` restores one, or a legacy P-256 key
   stored before ML-DSA-65; the algorithm says which kind of reference was stored, and
   CryptoKit can trap on a reference restored as the wrong kind.

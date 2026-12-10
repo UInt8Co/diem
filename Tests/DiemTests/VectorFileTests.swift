@@ -100,7 +100,8 @@ import Testing
   }
 
   /// Diem Web's `seeds.succession`, made in a browser (Ed25519 by WebCrypto, ML-DSA-65 hedged
-  /// by @noble/post-quantum), verifies natively and matches the seed's native succession.
+  /// by @noble/post-quantum), verifies natively and states what the seed's native succession
+  /// states; with a deterministic Ed25519 the signatures match too.
   @Test func webIdentitySuccessionVerifies() async throws {
     struct Fixture: Decodable { let entropy, predecessorKey, record: String }
     let fixture = try Self.load("web-identity-succession.json", as: Fixture.self)
@@ -111,7 +112,11 @@ import Testing
     let seed = try IdentitySeed(entropy: Self.bytes(fixture.entropy))
     let (native, _) = try await seed.succession(of: succession.predecessor, using: backend)
     #expect(native.statement == succession.statement)
-    #expect(native.predecessorSignature == succession.predecessorSignature)
+    _ = try await IdentitySuccession(verifying: native.encoding, using: backend)
+    // CryptoKit's Ed25519 signatures are randomized; Swift Crypto's elsewhere are deterministic.
+    #if !canImport(CryptoKit)
+      #expect(native.predecessorSignature == succession.predecessorSignature)
+    #endif
     var altered = record
     altered[altered.count - 1] ^= 1
     await #expect(throws: DiemError.invalidSignature) {
