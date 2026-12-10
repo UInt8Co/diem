@@ -40,7 +40,9 @@ jobs:
           distribution: temurin
           java-version: "21"
       - name: Fetch BouncyCastle for the Java X-Wing receiver
+        # The Swift image has no curl.
         run: |
+          apt-get install -y --no-install-recommends curl ca-certificates
           curl -sSfL -o "$RUNNER_TEMP/bcprov.jar" \
             https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.83/bcprov-jdk18on-1.83.jar
           echo "82cf3a2af766c3bc874f6d36b9f20a8b99a8f09762dc776e8a227a45d8daaafb  $RUNNER_TEMP/bcprov.jar" | sha256sum -c -

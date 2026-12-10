@@ -27,6 +27,7 @@ try {
   if (!bcprov) throw new Error("Set BCPROV_JAR to bcprov-jdk18on-1.83.jar to open the X-Wing entries");
   const xwing = await new Deno.Command("javac", { args: ["-cp", bcprov, "-d", classes,
     `${root}/Android/src/main/java/org/diem/crypto/XWingHPKE.java`,
+    `${root}/Android/src/main/java/org/diem/crypto/SealedSeed.java`,
     `${root}/Android/src/test/java/org/diem/crypto/XWingHPKEVectors.java`],
   }).output();
   if (!xwing.success) throw new Error(new TextDecoder().decode(xwing.stderr));
