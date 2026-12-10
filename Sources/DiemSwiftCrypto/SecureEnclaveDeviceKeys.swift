@@ -4,18 +4,40 @@
   import Foundation
   import Security
 
+  /// Whether this device's Secure Enclave makes ML-DSA-65 signatures that verify, checked once
+  /// with a throwaway key that needs no user presence. A virtual machine can report a Secure
+  /// Enclave whose ML-DSA-65 signatures do not verify; a key made there would sign records
+  /// that nobody can check.
+  private enum SecureEnclaveMLDSA65 {
+    static let signsVerifiably: Bool = {
+      guard #available(macOS 26, iOS 26, watchOS 26, tvOS 26, visionOS 26, *),
+        SecureEnclave.isAvailable
+      else { return false }
+      do {
+        let key = try SecureEnclave.MLDSA65.PrivateKey()
+        let probe = Data("Diem/secure-enclave-probe".utf8)
+        let signature = try key.signature(for: probe)
+        return try MLDSA65.PublicKey(rawRepresentation: key.publicKey.rawRepresentation)
+          .isValidSignature(signature, for: probe)
+      } catch {
+        return false
+      }
+    }()
+  }
+
   extension PrivateKey {
     /// A new ML-DSA-65 signing key for `purpose` generated inside the Secure Enclave, and the
     /// opaque reference that restores it on this device.
     ///
-    /// Throws ``Diem/DiemError/unsupportedAlgorithm`` before OS 26 or without a Secure
-    /// Enclave. Store the reference with its algorithm: ``init(secureEnclaveReference:algorithm:for:)``
-    /// needs both.
+    /// Throws ``Diem/DiemError/unsupportedAlgorithm`` before OS 26, without a Secure Enclave,
+    /// or when this device's Secure Enclave makes ML-DSA-65 signatures that do not verify, as a
+    /// virtual machine's can. Store the reference with its algorithm:
+    /// ``init(secureEnclaveReference:algorithm:for:)`` needs both.
     public static func secureEnclave(
       for purpose: PublicKey.Purpose, accessControl: SecAccessControl
     ) throws -> (key: PrivateKey, reference: Data) {
       guard #available(macOS 26, iOS 26, watchOS 26, tvOS 26, visionOS 26, *),
-        SecureEnclave.isAvailable
+        SecureEnclaveMLDSA65.signsVerifiably
       else { throw DiemError.unsupportedAlgorithm }
       let key = try SecureEnclave.MLDSA65.PrivateKey(accessControl: accessControl)
       return (try PrivateKey(key, purpose: purpose), key.dataRepresentation)
@@ -26,7 +48,9 @@
     /// `algorithm` is the one the reference was stored with: ``Diem/PublicKey/Algorithm/mlDSA65``,
     /// or ``Diem/PublicKey/Algorithm/p256`` to restore a legacy key, which Diem no longer
     /// generates. Any other algorithm throws ``Diem/DiemError/unsupportedAlgorithm``; a
-    /// reference that does not restore as `algorithm` throws ``Diem/DiemError/invalidKey``.
+    /// reference that does not restore throws ``Diem/DiemError/invalidKey``. Restoring a
+    /// reference as another algorithm than the one it was stored with is a programming error:
+    /// CryptoKit can trap on it instead of throwing.
     public init(
       secureEnclaveReference reference: Data, algorithm: PublicKey.Algorithm,
       for purpose: PublicKey.Purpose
