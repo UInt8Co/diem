@@ -206,7 +206,7 @@ import Testing
   @Test func identityKeyMaterialNeverActsAsADevice() async throws {
     let identityKey = try await backend.makePrivateKey(for: .identity)
     let sameMaterial = try DevicePrivateKey(
-      await backend.makePrivateKey(.mlDSA65, for: .device, restoring: identityKey.rawRepresentation))
+      await backend.makePrivateKey(identityKey.publicKey.algorithm, for: .device, restoring: identityKey.rawRepresentation))
     await #expect(throws: DiemError.identityMismatch) {
       try await TestIdentity(.data([]), identityKey: IdentityPrivateKey(identityKey), deviceKey: sameMaterial,
         using: backend)
@@ -271,7 +271,8 @@ import Testing
     var identity = try await TestIdentity(.data([]), using: backend)
     var added = 0
     var failure: DiemError?
-    // Every ML-DSA-65 device adds a certificate of about 5.4 KB: 128 would be about 690 KB.
+    // Under an ML-DSA-87 identity every ML-DSA-65 device adds a certificate of 6,678 bytes:
+    // 128 would be about 855 KB.
     while added < ProfileRecord.maximumDevices - 1 {
       do {
         try await identity.add(DevicePrivateKey.generate(using: backend).publicKey)
@@ -283,7 +284,7 @@ import Testing
       }
     }
     #expect(failure == .invalidEncoding)
-    #expect((40...50).contains(added + 1))
+    #expect(added + 1 == 38)
     // The refused revision was not adopted; the last one still decodes.
     #expect(identity.profile.devices.count == added + 1)
     _ = try ProfileRecord(encoding: identity.profile.encoding)

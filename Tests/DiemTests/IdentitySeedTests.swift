@@ -34,7 +34,7 @@ import Testing
       let seed = try IdentitySeed(entropy: bytes(vector.entropy))
       #expect(seed.phrase == vector.phrase)
       #expect(try IdentitySeed(phrase: vector.phrase).entropy == seed.entropy)
-      for algorithm: PublicKey.Algorithm in [.ed25519, .mlDSA65] {
+      for algorithm: PublicKey.Algorithm in [.ed25519, .mlDSA65, .mlDSA87] {
         let code = String(algorithm.rawValue)
         #expect(try seed.seed(for: algorithm) == bytes(vector.seed[code]!))
         let key = try await seed.identityKey(algorithm, using: backend)
@@ -47,7 +47,7 @@ import Testing
         #expect(try await sealed.open(with: recipient, using: backend).entropy == seed.entropy)
       }
       // Sealed to X-Wing, the only recipient seeds are sealed to now.
-      #expect(vector.xwingSealed.count == 2)
+      #expect(vector.xwingSealed.map(\.algorithm) == ["1", "5", "8"])
       for box in vector.xwingSealed {
         let sealed = try SealedIdentitySeed(encoding: bytes(box.encoding))
         #expect(sealed.recipient.algorithm == .xWing)
@@ -74,7 +74,7 @@ import Testing
     #expect(throws: DiemError.unsupportedAlgorithm) { try seed.seed(for: .p256) }
   }
 
-  @Test(arguments: [PublicKey.Algorithm.ed25519, .mlDSA65])
+  @Test(arguments: [PublicKey.Algorithm.ed25519, .mlDSA65, .mlDSA87])
   func recoveryCertifiesAFreshDevice(algorithm: PublicKey.Algorithm) async throws {
     let seed = try IdentitySeed.generate(using: backend)
     let key = try await seed.identityKey(algorithm, using: backend)

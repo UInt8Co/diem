@@ -6,14 +6,14 @@
 /** Keys remain with the caller; callbacks belong to one operation only. */
 export interface CryptoBackend {
   random(length: number): Uint8Array;
-  /** Raw public bytes, whose length names the algorithm: ML-DSA-65 (1952), SEC1 P-384 (97),
-   * or legacy Ed25519 (32) and SEC1 P-256 (65). Return an empty identity key for
-   * device-only operations. */
+  /** Raw public bytes, whose length names the algorithm: ML-DSA-87 (2592, identities),
+   * ML-DSA-65 (1952), SEC1 P-384 (97), or legacy Ed25519 (32) and SEC1 P-256 (65). Return an
+   * empty identity key for device-only operations. */
   publicKey(role: 'identity' | 'device'): Uint8Array;
-  /** ML-DSA-65 (3309 bytes) or Ed25519; ECDSA as fixed-width r‖s (P-384 with SHA-384,
-   * P-256 with SHA-256). */
+  /** ML-DSA-87 (4627 bytes), ML-DSA-65 (3309 bytes) or Ed25519; ECDSA as fixed-width r‖s
+   * (P-384 with SHA-384, P-256 with SHA-256). */
   sign(role: 'identity' | 'device', bytes: number[]): Promise<Uint8Array>;
-  /** Chooses the algorithm from the key length; the client's `verify` covers all four. */
+  /** Chooses the algorithm from the key length; the client's `verify` covers all five. */
   verify(key: number[], data: number[], signature: number[]): Promise<boolean>;
 }
 
@@ -97,11 +97,13 @@ export interface HostingClientError {
 /** A platform-held signing key: ML-DSA-65 where WebCrypto has it, else ECDSA P-384 (a
  * stored legacy P-256 key still signs). Persist the CryptoKey by structured clone, never bytes. */
 export interface DeviceKey {privateKey: CryptoKey; publicKey: Uint8Array}
-/** An ML-DSA-65 identity signer where WebCrypto cannot import the seed: it holds the derived
- * seed in memory and signs with @noble/post-quantum until `destroy()` wipes it. */
-export interface SoftwareSigner {algorithm: {name: 'ML-DSA-65'}; sign(message: Uint8Array): Promise<Uint8Array>; destroy(): void}
+/** An ML-DSA identity signer where WebCrypto cannot import the seed: it holds the derived
+ * seed in memory and signs with @noble/post-quantum until `destroy()` wipes it. ML-DSA-87
+ * for new identities; ML-DSA-65 only for one restored from its key. */
+export interface SoftwareSigner {algorithm: {name: 'ML-DSA-87' | 'ML-DSA-65'}; sign(message: Uint8Array): Promise<Uint8Array>; destroy(): void}
 /** The public key uses Diem's purpose-qualified encoding. `signer` is a non-extractable
- * CryptoKey (ML-DSA-65, or Ed25519 for a restored legacy identity) or a SoftwareSigner. */
+ * CryptoKey (ML-DSA-87, or the restored identity's ML-DSA-65 or legacy Ed25519) or a
+ * SoftwareSigner. */
 export interface SeedIdentity {publicKey: Uint8Array; id: string; signer: CryptoKey | SoftwareSigner}
 
 export interface Seeds {
@@ -109,13 +111,13 @@ export interface Seeds {
   /** ASCII-case-insensitive BIP 39 words; rejects bad words, count or checksum. */
   restore(phrase: string): Uint8Array;
   words(entropy: Uint8Array | number[]): string[];
-  /** Derives ML-DSA-65, or the algorithm of the optional identityPublicKey (a Diem encoding,
-   * Ed25519 to restore a legacy identity); rejects a mismatch. */
+  /** Derives ML-DSA-87, or the algorithm of the optional identityPublicKey (a Diem encoding:
+   * Ed25519 to restore a legacy identity, or ML-DSA-65); rejects a mismatch. */
   identity(entropy: Uint8Array | number[], identityPublicKey?: Uint8Array | number[]): Promise<SeedIdentity>;
   /** The succession from the seed's `predecessorKey` (a Diem identity encoding, usually its
-   * legacy Ed25519 identity) to the seed's ML-DSA-65 identity, signed by both. Resolves only
+   * legacy Ed25519 identity) to the seed's ML-DSA-87 identity, signed by both. Resolves only
    * after Diem verifies the record; rejects `identityMismatch` when the seed does not derive
-   * `predecessorKey` or it is already the ML-DSA-65 identity. */
+   * `predecessorKey` or it is already the ML-DSA-87 identity. */
   succession(entropy: Uint8Array | number[], predecessorKey: Uint8Array | number[]): Promise<{record: Uint8Array; successor: SeedIdentity}>;
 }
 
@@ -221,8 +223,8 @@ export interface DiemClient {
   seeds: Seeds;
   /** ML-DSA-65 when `SubtleCrypto.supports` reports generate and sign for it, else P-384. */
   deviceKeys: {generate(): Promise<DeviceKey>};
-  /** Verifies Ed25519, P-256, P-384 (low-S only) and ML-DSA-65 (@noble/post-quantum),
-   * choosing by key length. */
+  /** Verifies Ed25519, P-256, P-384 (low-S only), ML-DSA-65 and ML-DSA-87
+   * (@noble/post-quantum), choosing by key length. */
   verify: CryptoBackend['verify'];
   hosting: Hosting;
   deviceLink: DeviceLink<[response: Uint8Array | number[]], DiemDeviceLinkOpened, DiemDeviceLinkApproval>;

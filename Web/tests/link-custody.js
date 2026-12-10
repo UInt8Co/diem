@@ -31,7 +31,7 @@ async function linkCustody(diem, check, rejects, absent, context) {
     try {
       check(Object.keys(begun.session).join() === 'destroy', 'Link handle exposes no private keys');
       const inspected = await diem.deviceLink.inspect(begun.parameter, begun.request);
-      check([5, 7].includes(decode(inspected.device)[3]) && inspected.verifies.join() === '1,2,5,7', 'Joining device is ML-DSA-65 or P-384 and verifies every algorithm');
+      check([5, 7].includes(decode(inspected.device)[3]) && inspected.verifies.join() === '1,2,5,7,8', 'Joining device is ML-DSA-65 or P-384 and verifies every algorithm');
       const input = {code: begun.parameter, request: begun.request, profile: await profileFor([]), domain};
       await rejects(() => diem.deviceLink.respond(input)); // The profile must certify the new key.
       // The fixture signer certifies the joining device from its public key alone.

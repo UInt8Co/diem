@@ -88,6 +88,7 @@ const algorithms = new Map<bigint, { format: string; alg: Algorithm | EcdsaParam
   [2n, { format: "raw", alg: { name: "ECDSA", namedCurve: "P-256", hash: "SHA-256" } }],
   [5n, { format: "raw-public", alg: { name: "ML-DSA-65" } }],
   [7n, { format: "raw", alg: { name: "ECDSA", namedCurve: "P-384", hash: "SHA-384" } }],
+  [8n, { format: "raw-public", alg: { name: "ML-DSA-87" } }],
 ]);
 function signingKey(encodedKey: Uint8Array, purpose: bigint) {
   const key = record(decode(encodedKey), 5);
@@ -210,13 +211,13 @@ for (const map of ["a12000", "a1614100", "a163636f6d00", "a1410000"]) {
 }
 console.log(`Verified ${fixture.vectors.length} Diem v5 vectors with WebCrypto.`);
 
-// P-384 device under an ML-DSA-65 identity; its high-S twin fails under both policies.
+// P-384 device under an ML-DSA-87 identity; its high-S twin fails under both policies.
 const p384 = JSON.parse(await Deno.readTextFile(new URL("../Tests/Vectors/p384.json", import.meta.url)));
 assert(p384.protocol === "Diem/v5");
 for (const v of p384.vectors) {
   const identityKey = hex(v.identityKey), deviceKey = hex(v.deviceKey);
   assert(equal(await hash(identityKey), hex(v.identityID)) && equal(await hash(deviceKey), hex(v.deviceID)));
-  assert(signingKey(identityKey, 1n).raw.length === 1952 && signingKey(deviceKey, 2n).raw.length === 97);
+  assert(signingKey(identityKey, 1n).raw.length === 2592 && signingKey(deviceKey, 2n).raw.length === 97);
   const certificate = hex(v.certificateMessage), content = hex(v.contentMessage), proof = hex(v.proofMessage);
   assert(signingKey(deviceKey, 2n).alg.name === "ECDSA");
   for (const policy of ["stored", "fresh"] as Policy[]) {
@@ -298,7 +299,7 @@ for (const v of seeds.vectors) {
   const entropy = hex(v.entropy);
   assert(await phrase(entropy) === v.phrase);
   const ikm = await crypto.subtle.importKey("raw", new Uint8Array(entropy), "HKDF", false, ["deriveBits"]);
-  for (const code of [1n, 5n]) {
+  for (const code of [1n, 5n, 8n]) {
     const context = record(decode(hex(v.context[`${code}`])), 4);
     assert(context[0] === "Diem/identity-seed" && context[1] === 1n && context[2] === 1n && context[3] === code);
     const seed = new Uint8Array(await crypto.subtle.deriveBits(
@@ -313,10 +314,11 @@ for (const v of seeds.vectors) {
       assert(equal(Uint8Array.from(atob(x.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)), raw));
     } else {
       // WebCrypto cannot export an ML-DSA public key from its seed; sign and verify instead.
-      const key = await crypto.subtle.importKey("raw-seed" as "raw", seed, { name: "ML-DSA-65" }, false, ["sign"]);
+      const name = code === 5n ? "ML-DSA-65" : "ML-DSA-87";
+      const key = await crypto.subtle.importKey("raw-seed" as "raw", seed, { name }, false, ["sign"]);
       const message = new TextEncoder().encode("identity seed");
       await verifySigned(identityKey, 1n, message,
-        new Uint8Array(await crypto.subtle.sign({ name: "ML-DSA-65" }, key, message)), "fresh");
+        new Uint8Array(await crypto.subtle.sign({ name }, key, message)), "fresh");
     }
   }
 }

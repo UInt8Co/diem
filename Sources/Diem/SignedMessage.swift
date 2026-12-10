@@ -77,7 +77,7 @@ public struct SignedMessage: Hashable, Sendable {
       }
     case .p384:
       guard P384Signature.isCanonical(signature) else { throw DiemError.invalidSignature }
-    case .ed25519, .mlDSA65:
+    case .ed25519, .mlDSA65, .mlDSA87:
       break
     }
     guard try await backend.isValidSignature(signature, for: message, by: key) else {
@@ -94,7 +94,7 @@ public struct SignedMessage: Hashable, Sendable {
 /// records signed then are still stored and served. A record that is stored and verified
 /// again later must keep verifying exactly as stored, so it accepts both forms; a
 /// signature made for immediate verification has no such history and must be low-S.
-/// Ed25519 and ML-DSA-65 signatures are verified the same way under either policy, and
+/// Ed25519 and ML-DSA signatures are verified the same way under either policy, and
 /// P-384 signatures, which no record predates the rule for, must be low-S under both.
 public enum SignaturePolicy: Hashable, Sendable {
   /// A one-shot signature checked when it is made, such as a proof answering a challenge:

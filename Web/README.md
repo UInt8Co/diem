@@ -2,10 +2,10 @@
 
 Diem's browser runtime runs Diem's canonical profile, hosting and device-link rules,
 compiled from Swift to WebAssembly, in windows, dedicated workers and shared workers.
-BridgeJS generates the JavaScript ABI. Identity keys are ML-DSA-65, derived from a seed
+BridgeJS generates the JavaScript ABI. Identity keys are ML-DSA-87, derived from a seed
 (a legacy Ed25519 identity is only restored from its key); device keys are non-extractable
 WebCrypto ML-DSA-65 where the browser has it, else ECDSA P-384. Verification covers
-ML-DSA-65, P-384 and the legacy Ed25519 and P-256.
+ML-DSA-87, ML-DSA-65, P-384 and the legacy Ed25519 and P-256.
 Applications own encrypted seed storage, platform key persistence, publication and user
 consent.
 
@@ -33,12 +33,12 @@ except hosting failures, which are objects with a `type` (see
 [Profile hosting](#profile-hosting)), and invalid arguments, which are `TypeError`s.
 
 Crypto callbacks belong to one operation: `random(count)`, `publicKey(role)` (raw key
-bytes, whose length names the algorithm: ML-DSA-65 1952, SEC1 P-384 97, or a legacy
-Ed25519 identity's 32 and a stored P-256 device's 65; an empty identity key for
-device-only operations), `sign(role, message)` (a 3,309-byte ML-DSA-65 signature, Ed25519,
-or WebCrypto's fixed-width ECDSA r‖s, which Diem makes low-S) and `verify(key, message,
-signature)`, which chooses the algorithm from the key length; the client's `verify` covers
-all four. Operations call only the callbacks they need.
+bytes, whose length names the algorithm: ML-DSA-87 2592, ML-DSA-65 1952, SEC1 P-384 97,
+or a legacy Ed25519 identity's 32 and a stored P-256 device's 65; an empty identity key for
+device-only operations), `sign(role, message)` (a 4,627-byte ML-DSA-87 or 3,309-byte
+ML-DSA-65 signature, Ed25519, or WebCrypto's fixed-width ECDSA r‖s, which Diem makes
+low-S) and `verify(key, message, signature)`, which chooses the algorithm from the key
+length; the client's `verify` covers all five. Operations call only the callbacks they need.
 
 `verifyProfile(encoding, now, crypto)` verifies a stored public profile without domain
 binding or private keys; only `crypto.verify` is required. Diem validates the record,
@@ -72,11 +72,11 @@ lowercase hex and both Diem key encodings. The record proves only that both keys
 the application decides whom it accepts one from, and applies `legacyCutoff` itself.
 
 `await seeds.succession(entropy, predecessorKey)` moves a seed's legacy Ed25519 identity
-(`predecessorKey`, its Diem encoding) to the same seed's ML-DSA-65 identity. It derives both
+(`predecessorKey`, its Diem encoding) to the same seed's ML-DSA-87 identity. It derives both
 signers, signs the statement with both, and resolves with `{record, successor}` (the record's
 encoding and the successor's `seeds.identity` result) only after Diem verifies the record.
 A seed that does not derive `predecessorKey`, or a `predecessorKey` that already is the
-seed's ML-DSA-65 identity, rejects with `identityMismatch`.
+seed's ML-DSA-87 identity, rejects with `identityMismatch`.
 `Tests/Vectors/identity-succession.json` pins the statement.
 
 ## Profile hosting
@@ -166,12 +166,12 @@ show and verify them during creation and require device authentication or an exp
 confirmation before showing them again.
 
 `await seeds.identity(entropy, identityPublicKey?)` derives the identity with WebCrypto
-HKDF-SHA256 as Diem's `IdentitySeed` does: ML-DSA-65 (FIPS 204 key generation from the
+HKDF-SHA256 as Diem's `IdentitySeed` does: ML-DSA-87 (FIPS 204 key generation from the
 derived seed), or, given an expected Diem identity encoding, that key's algorithm, which
-restores a legacy Ed25519 identity. It checks the expected key, then returns `{publicKey,
-id, signer}`. `publicKey` is Diem's encoded identity key and `id` its lowercase hex digest.
-`signer` is a non-extractable CryptoKey (ML-DSA-65 where WebCrypto imports the seed,
-Ed25519 for a restored identity) or else a software signer that holds the derived seed,
+restores a legacy Ed25519 identity (or an ML-DSA-65 one). It checks the expected key, then
+returns `{publicKey, id, signer}`. `publicKey` is Diem's encoded identity key and `id` its
+lowercase hex digest. `signer` is a non-extractable CryptoKey (ML-DSA-87 where WebCrypto
+imports the seed, Ed25519 for a restored identity) or else a software signer that holds the derived seed,
 signs with `@noble/post-quantum` and wipes the seed on `destroy()`. The word codec and
 key derivation run in JavaScript; entropy never enters the client's WASM instance.
 Intermediate buffers are cleared. Callers clear entropy buffers and destroy software
@@ -202,13 +202,14 @@ device key.
 const {words, entropy} = diem.seeds.generate();
 const identity = await diem.seeds.identity(entropy);
 const device = await diem.deviceKeys.generate();
-// A software ML-DSA-65 signer signs itself; WebCrypto ECDSA hashes with its curve's SHA-2.
+// A software ML-DSA signer signs itself; WebCrypto ECDSA hashes with its curve's SHA-2.
 const sign = async(key, bytes) => new Uint8Array(key instanceof CryptoKey ? await crypto.subtle.sign(
   key.algorithm.name === 'ECDSA' ? {name: 'ECDSA', hash: key.algorithm.namedCurve === 'P-384' ? 'SHA-384' : 'SHA-256'}
     : key.algorithm.name, key, new Uint8Array(bytes)) : await key.sign(new Uint8Array(bytes)));
 const backend = {
   random: n => crypto.getRandomValues(new Uint8Array(n)),
-  publicKey: role => role === 'identity' ? identity.publicKey.slice(-1952) : device.publicKey,
+  // The raw ML-DSA-87 key ends the 2,613-byte identity encoding.
+  publicKey: role => role === 'identity' ? identity.publicKey.slice(-2592) : device.publicKey,
   sign: (role, bytes) => sign(role === 'identity' ? identity.signer : device.privateKey, bytes),
   verify: diem.verify
 };
@@ -234,7 +235,7 @@ Security Policy described below. Call `session.destroy()` on cancellation.
 
 The seed-holding approver calls `deviceLink.inspect(parameter, request)`, checks that
 `verifies` covers the algorithms of its identity and devices (a web joiner lists Ed25519 = 1,
-P-256 = 2, ML-DSA-65 = 5 and P-384 = 7), certifies `device`, saves the new profile, and
+P-256 = 2, ML-DSA-65 = 5, P-384 = 7 and ML-DSA-87 = 8), certifies `device`, saves the new profile, and
 publishes its exact bytes before approving:
 
 ```js
@@ -298,8 +299,8 @@ names are stable:
 | Module | Exports |
 | --- | --- |
 | `bytes.js` | `bytes(value, name, limit)`, `validTime(seconds)`, `idBytes(hex, name)` |
-| `crypto-support.js` | `deviceKeys`, `signingBackend(identity, device)`, `verify`, `requireDevice`, `importIdentity`, `importMLDSAIdentity`, `identityPublicKey`, `signingAlgorithm(length)` |
-| `seeds.js`, `seed-words.js` | `seeds(exports)`, `identityContext`, `mlDSAIdentityContext`; `seedWords` |
+| `crypto-support.js` | `deviceKeys`, `signingBackend(identity, device)`, `verify`, `requireDevice`, `importIdentity`, `importMLDSAIdentity(seed, algorithm = ML-DSA-87)`, `importIdentitySigner(seed, algorithm)`, `identityPublicKey`, `signingAlgorithm(length)` |
+| `seeds.js`, `seed-words.js` | `seeds(exports)`, `identityContext`, `mlDSA65IdentityContext` (also `mlDSAIdentityContext`), `mlDSA87IdentityContext`; `seedWords` |
 | `link-crypto.js` | `linkBackend(device?)`: the X-Wing HPKE recipient and seed callbacks of a link realm |
 | `hosting.js` | `hosting(exports)`, `fetchTransport(options)` |
 | `client.js` | `diemClient(exports, wasmURL, {deviceLinkProtocol, deviceLinkWorker?})`: `legacyCutoff`, `seeds`, `deviceKeys`, `verify`, `verifyIdentitySuccession`, `hosting`, `deviceLink`; `legacyCutoff` |
@@ -375,11 +376,11 @@ Build output is in `Web/dist/`. The build pins dependencies, runs the Node unit 
 generates BridgeJS bindings, minimizes the Embedded Swift binary and enforces artifact
 size limits. Browser tests run real WebCrypto operations in Window, DedicatedWorker and
 SharedWorker: Diem's committed profile vectors and independently signed profiles,
-profile hosting against an independent host, recovery words and ML-DSA-65 seed identities
+profile hosting against an independent host, recovery words and ML-DSA-87 seed identities
 (legacy Ed25519 restore), identity successions against Diem's vectors, non-extractable
 ML-DSA-65 or P-384 device signatures (stored P-256 too), IndexedDB CryptoKey custody, and
 device-link round trips with seed transfer and application fields. Before the browsers,
-`tests/node-link.mjs` links ML-DSA-65 devices in Node, whose WebCrypto has ML-DSA-65. In WebKit SharedWorkers, tests require IndexedDB CryptoKey
+`tests/node-link.mjs` links ML-DSA-65 devices of an ML-DSA-87 identity in Node, whose WebCrypto has both. In WebKit SharedWorkers, tests require IndexedDB CryptoKey
 writes to fail with `DataCloneError` and continue with in-memory keys.
 The [release workflow](../.github/workflows/web-release.yml) owns CI tool installation,
 testing and packaging.

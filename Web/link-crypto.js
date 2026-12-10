@@ -1,7 +1,7 @@
 // The X-Wing HPKE recipient and seed-restoring callbacks of a device-link instance.
 import {Aes256Gcm, CipherSuite, HkdfSha256} from '@hpke/core';
 import {ml_kem768_x25519} from '@noble/post-quantum/hybrid.js';
-import {ML_DSA_65, identityPublicKey, importIdentity, importMLDSAIdentity, sign, verify} from './crypto-support.js';
+import {identityPublicKey, importIdentitySigner, sign, verify} from './crypto-support.js';
 
 const bytes = value => new Uint8Array(value);
 const toBuffer = view => view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength);
@@ -86,7 +86,7 @@ class XWingKem {
 
 const xwingSuite = new CipherSuite({kem: new XWingKem(), kdf: new HkdfSha256(), aead: new Aes256Gcm()});
 
-// Restores a transferred seed's identity (Diem's algorithm code: Ed25519 or ML-DSA-65).
+// Restores a transferred seed's identity (Diem's algorithm code: Ed25519, ML-DSA-65 or ML-DSA-87).
 const seedBackend = {
   async restorePublicKey(raw, algorithm) {
     const secret = bytes(raw);
@@ -96,7 +96,7 @@ const seedBackend = {
   async signRestored(raw, message, algorithm) {
     let signer;
     try {
-      signer = algorithm === ML_DSA_65 ? await importMLDSAIdentity(raw) : await importIdentity(raw);
+      signer = await importIdentitySigner(raw, algorithm);
       return await sign(signer, message);
     } finally { signer?.destroy?.(); raw.fill(0); }
   }

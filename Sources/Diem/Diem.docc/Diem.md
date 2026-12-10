@@ -37,7 +37,7 @@ This is wire version 5: `Diem/profile` and `Diem/profile-content` are version 5 
 `Scripts/verify-vectors.ts` checks independently with WebCrypto. It is frozen: it holds the
 only Ed25519 and P-256 signed records, and backends no longer generate those keys, so it
 cannot be regenerated. New vectors go in their own files, written by `diem-vectors`:
-`p384.json` (a P-384 device under an ML-DSA-65 identity, and its high-S twin, which must
+`p384.json` (a P-384 device under an ML-DSA-87 identity, and its high-S twin, which must
 fail) and `identity-succession.json` (successions, and altered records that must fail). `CDDL/diem.cddl` describes
 every record in RFC 8610 CDDL, with the extension rules applications use to type their
 own fields. CI checks it against the code: `CDDLSampleTests` writes encodings from Diem's
@@ -86,8 +86,10 @@ revision only once it is durable. ``BasicIdentity`` adopts each revision it publ
 
 A profile lists at most ``ProfileRecord/maximumDevices`` (128) devices, but the byte bound
 binds first. A decoder refuses an encoding over ``CBOR/maximumBytes`` (262,144 bytes), and
-each ML-DSA-65 device adds a certificate of about 5,370 bytes (a 1,952-byte key and a
-3,309-byte signature among them), so a profile holds about 47 ML-DSA-65 devices. Signing
+under an ML-DSA-87 identity each ML-DSA-65 device adds 6,681 bytes, its listed certificate
+(a 1,952-byte device key and the identity's 4,627-byte signature among them), to the
+6,090 bytes of the rest of a first revision, so a profile holds 38 ML-DSA-65 devices
+(`MLDSA87Tests` measures these sizes). Signing
 throws ``DiemError/invalidEncoding`` rather than return a profile, certificate or other
 signed record that its own decoder would refuse. A renewal that does not prune devices can
 hit this, so prune before the set grows that large.
@@ -100,7 +102,12 @@ encryption key only opens what is sealed to it. Records accept a key only in the
 ``PublicKey/Purpose`` allows, and an identity refuses a device whose key material is its
 own identity key.
 
-New keys are post-quantum by default: ML-DSA-65 for signatures and X-Wing for encryption.
+New keys are post-quantum by default (``PublicKey/Purpose/defaultAlgorithm``): ML-DSA-87
+for identity keys, ML-DSA-65 for device keys and X-Wing for encryption. An identity key
+signs rarely and every device certificate and succession rests on it, so it takes the
+strongest parameter set; device keys sign often, and ML-DSA-65 is what platform hardware
+holds. ML-DSA-65 identity keys are valid and verify, but none is issued. Signing algorithm
+codes share one sequence with encryption ones, so ML-DSA-87 is 8 (X-Wing holds 6).
 P-384 (`PublicKey.Algorithm.p384`) is the signing fallback for hardware that cannot hold an
 ML-DSA-65 key; it is not post-quantum and cannot be derived from a seed. Ed25519 and P-256
 signing keys and X25519 and P-256 encryption keys are legacy (`isLegacy`) and not
@@ -161,10 +168,11 @@ An ``IdentitySeed`` is the identity root. Its 24 BIP 39 English recovery words e
 32 bytes of entropy and a checksum. Parsing ignores ASCII case and whitespace and
 rejects an incorrect word count, unknown words or a failed checksum.
 
-`identityKey(_:using:)` derives an Ed25519 or ML-DSA-65 identity key with HKDF-SHA256,
-an empty salt, and canonical CBOR info `{0:"Diem/identity-seed",1:1,2:1,3:algorithm}`.
-There is no default algorithm. New identities use ML-DSA-65; Ed25519 derivation only
-restores an existing legacy identity so it can migrate. P-256 and P-384 identity
+`identityKey(_:using:)` derives an ML-DSA-87, ML-DSA-65 or Ed25519 identity key with
+HKDF-SHA256, an empty salt, and canonical CBOR info `{0:"Diem/identity-seed",1:1,2:1,3:algorithm}`;
+an ML-DSA key is FIPS 204 key generation from the 32 derived bytes. There is no default
+algorithm. New identities use ML-DSA-87; Ed25519 derivation only restores an existing
+legacy identity so it can migrate. P-256 and P-384 identity
 derivation is unsupported. These are recovery words, not a BIP 39 wallet seed.
 `identityKey(matching:using:)` checks the derived key against a trusted profile.
 `Tests/Vectors/identity-seed.json` holds cross-language vectors: derivations, and seeds
@@ -197,15 +205,16 @@ An identity ID is the digest of its key, so a new key is a new identity. An
 ``IdentitySuccession`` states that one identity key (the predecessor) is replaced by
 another (the successor): the statement `{0:"Diem/identity-succession",1:1,2:predecessor,3:successor}`
 is signed by both keys, and the envelope carries the statement's exact bytes and the two
-signatures. It is at most 16,384 bytes, which holds any predecessor, including an
-ML-DSA-65 one (about 10.6 KB), with an ML-DSA-65 successor. Verification requires two identity keys with different material, a
+signatures. It is at most 16,384 bytes, which holds any predecessor with an ML-DSA-87
+successor: Ed25519 to ML-DSA-87 takes 7,405 bytes and ML-DSA-87 to ML-DSA-87 14,531.
+Verification requires two identity keys with different material, a
 successor whose algorithm is not legacy, and both signatures under
 ``SignaturePolicy/fresh``; a recorded succession keeps verifying the same way later. The
 tag separates the statement from `Diem/device`, the only other message an identity key
 signs, so neither record's signature can be taken for the other.
 
 `IdentitySeed.succession(of:using:)` moves a seed-derived legacy identity to the seed's
-ML-DSA-65 identity: it derives both keys, checks the predecessor, signs the succession and
+ML-DSA-87 identity: it derives both keys, checks the predecessor, signs the succession and
 returns it with the successor key, which then certifies a new device for the successor's
 first profile.
 
@@ -239,7 +248,8 @@ are tagged `Diem/device-link-request`, `-code`, `-context` and `-grant`, version
 Requests, codes and contexts are bounded to 4,096 bytes, which holds an ML-DSA-65 device
 with its X-Wing recipient and a 64-byte label. A response is bounded to 262,144 bytes,
 Diem's CBOR limit, and a grant to that less the X-Wing encapsulation, the tag and the
-framing (260,992), enough for a profile of about 43 ML-DSA-65 devices with a sealed seed.
+framing (260,992), enough for an ML-DSA-87 identity's profile of 37 ML-DSA-65 devices with
+a sealed seed (5,064 bytes).
 Failures of these records are ``DiemError/invalidDeviceLink``.
 
 The approver's identity and device may still be legacy keys: an existing Ed25519 identity

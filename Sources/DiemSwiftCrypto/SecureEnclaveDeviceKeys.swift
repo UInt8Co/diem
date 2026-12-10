@@ -47,7 +47,7 @@
           try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: reference)
         }
         try self.init(key, purpose: purpose)
-      case .ed25519, .p384:
+      case .ed25519, .p384, .mlDSA87:
         throw DiemError.unsupportedAlgorithm
       }
     }

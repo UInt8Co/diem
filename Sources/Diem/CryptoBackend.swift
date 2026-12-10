@@ -46,11 +46,13 @@ public protocol CryptoBackend: Sendable {
 }
 
 extension CryptoBackend {
-  /// A new software signing key for `purpose`, ML-DSA-65 by default. A legacy algorithm
-  /// throws ``DiemError/unsupportedAlgorithm``.
+  /// A new software signing key for `purpose`, by default of the purpose's
+  /// ``PublicKey/Purpose/defaultAlgorithm`` (ML-DSA-87 for identities, ML-DSA-65 for
+  /// devices). A legacy algorithm throws ``DiemError/unsupportedAlgorithm``.
   public func makePrivateKey(
-    _ algorithm: PublicKey.Algorithm = .mlDSA65, for purpose: PublicKey.Purpose
+    _ algorithm: PublicKey.Algorithm? = nil, for purpose: PublicKey.Purpose
   ) async throws -> PrivateKey {
+    let algorithm = algorithm ?? purpose.defaultAlgorithm
     guard !algorithm.isLegacy else { throw DiemError.unsupportedAlgorithm }
     return try await makePrivateKey(algorithm, for: purpose, restoring: nil)
   }

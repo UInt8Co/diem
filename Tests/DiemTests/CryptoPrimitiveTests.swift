@@ -90,21 +90,24 @@ import Testing
 
   @Test func defaultsArePostQuantum() async throws {
     #expect(try await backend.makePrivateKey(for: .device).publicKey.algorithm == .mlDSA65)
+    #expect(try await backend.makePrivateKey(for: .identity).publicKey.algorithm == .mlDSA87)
     #expect(try await backend.makeEncryptionKey().publicKey.algorithm == .xWing)
-    #expect(try await IdentityPrivateKey.generate(using: backend).publicKey.key.algorithm == .mlDSA65)
+    #expect(try await IdentityPrivateKey.generate(using: backend).publicKey.key.algorithm == .mlDSA87)
     #expect(try await DevicePrivateKey.generate(using: backend).publicKey.key.algorithm == .mlDSA65)
   }
 
-  /// Diem Web signs ML-DSA-65 with @noble/post-quantum, hedged; Swift verifies its output.
-  @Test func webMLDSASignatureVerifies() async throws {
+  /// Diem Web signs ML-DSA-87 and ML-DSA-65 with @noble/post-quantum, hedged; Swift verifies
+  /// its output.
+  @Test(arguments: [("web-ml-dsa-87.json", PublicKey.Algorithm.mlDSA87), ("web-ml-dsa-65.json", .mlDSA65)])
+  func webMLDSASignatureVerifies(file: String, algorithm: PublicKey.Algorithm) async throws {
     struct Fixture: Decodable { let entropy, message, signature: String }
     func bytes(_ hex: String) -> [UInt8] {
       stride(from: 0, to: hex.count, by: 2).map { UInt8(hex.dropFirst($0).prefix(2), radix: 16)! }
     }
     let url = URL(filePath: #filePath).deletingLastPathComponent()
-      .appending(path: "../Vectors/web-ml-dsa-65.json")
+      .appending(path: "../Vectors/\(file)")
     let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
-    let identity = try await IdentitySeed(entropy: bytes(fixture.entropy)).identityKey(.mlDSA65, using: backend)
+    let identity = try await IdentitySeed(entropy: bytes(fixture.entropy)).identityKey(algorithm, using: backend)
     let key = identity.publicKey.key
     var signature = bytes(fixture.signature)
     #expect(try await backend.isValidSignature(signature, for: bytes(fixture.message), by: key))

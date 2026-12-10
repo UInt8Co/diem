@@ -126,7 +126,8 @@ public struct BasicIdentity<Profile: Diem.Profile>: Identity {
     self.deviceLifetime = deviceLifetime
   }
 
-  /// Creates an identity with new ML-DSA-65 software identity and device keys.
+  /// Creates an identity with a new ML-DSA-87 software identity key and a new ML-DSA-65
+  /// software device key.
   public init(
     _ content: Profile.Content, profileLifetime: UInt64 = ProfileRecord.defaultLifetime,
     deviceLifetime: UInt64 = DeviceCertificate.defaultLifetime, using backend: some CryptoBackend

@@ -17,13 +17,13 @@ export async function exerciseSuccession({diem, check, rejects}) {
   for(const vector of fixture.invalid) {
     await rejects(() => diem.verifyIdentitySuccession(fromHex(vector.record), crypto));
   }
-  // The recovery-words case: the seed's Ed25519 identity moves to its ML-DSA-65 identity.
-  const vector = fixture.vectors.find(entry => entry.name === 'seed-ed25519-to-mlDSA65');
+  // The recovery-words case: the seed's Ed25519 identity moves to its ML-DSA-87 identity.
+  const vector = fixture.vectors.find(entry => entry.name === 'seed-ed25519-to-mlDSA87');
   const {record, successor} = await diem.seeds.succession(fromHex(vector.entropy), fromHex(vector.predecessorKey));
   const statement = vector.statement.length / 2, signed = 5 + statement + 3 + 64;
   check(hex(record.subarray(5, 5 + statement)) === vector.statement && hex(record.subarray(0, signed)) === vector.record.slice(0, 2 * signed),
     'Browser succession pins the native statement and Ed25519 signature');
-  check(hex(successor.publicKey) === vector.successorKey, 'Browser successor is the seed\'s ML-DSA-65 identity');
+  check(hex(successor.publicKey) === vector.successorKey, 'Browser successor is the seed\'s ML-DSA-87 identity');
   const info = await diem.verifyIdentitySuccession(record, crypto);
   check(info.successor === successor.id, 'Browser succession verifies');
   successor.signer.destroy?.();

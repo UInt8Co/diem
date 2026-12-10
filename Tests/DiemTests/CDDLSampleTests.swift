@@ -48,8 +48,12 @@ import Testing
       p384.encoding.replacing(4, .bytes(Array(p384.rawRepresentation.dropLast()))), decodeDevice)
     try await samples.invalid("device-public-key", "p384-key-p256-length",
       p384.encoding.replacing(4, .bytes(Array(p384.rawRepresentation.prefix(65)))), decodeDevice)
-    try await samples.invalid("device-public-key", "key-algorithm-8",
-      key.replacing(3, .unsigned(8)), decodeDevice)
+    try await samples.invalid("device-public-key", "key-algorithm-9",
+      key.replacing(3, .unsigned(9)), decodeDevice)
+    let mlDSA65 = try #require(identities.first { $0.deviceKey.publicKey.key.algorithm == .mlDSA65 })
+      .deviceKey.publicKey.key
+    try await samples.invalid("device-public-key", "mlDSA87-key-mlDSA65-length",
+      mlDSA65.encoding.replacing(3, .unsigned(8)), decodeDevice)
     try await samples.invalid("device-public-key", "key-text-key-not-an-id", key.adding(.text("Not An ID"), .unsigned(1)), decodeDevice)
 
     // Certificates, profiles and proofs.
@@ -103,11 +107,11 @@ import Testing
     try await samples.invalid("proof", "proof-no-application",
       proofMessage { try $0.replacing(application: .test, nil) }, decodeProof)
 
-    // Identity successions: from each identity algorithm to ML-DSA-65.
+    // Identity successions: from each identity algorithm, ML-DSA-87 included, to ML-DSA-87.
     let decodeSuccession: ([UInt8]) throws -> Void = { _ = try IdentitySuccession(encoding: $0) }
     let successor = try await IdentityPrivateKey.generate(using: backend)
     var successions: [IdentitySuccession] = []
-    for algorithm in PublicKey.Algorithm.allCases where algorithm != .mlDSA65 {
+    for algorithm in PublicKey.Algorithm.allCases {
       let succession = try await IdentitySuccession(
         from: .restored(algorithm, using: backend), to: successor)
       successions.append(succession)
@@ -143,7 +147,7 @@ import Testing
       _ = try DeviceCertificate(encoding: $0)
     }
 
-    // Hosting transfers: an Ed25519 identity's names move to its ML-DSA-65 successor.
+    // Hosting transfers: an Ed25519 identity's names move to its ML-DSA-87 successor.
     let decodeTransfer: ([UInt8]) throws -> Void = { _ = try HostingSuccession(encoding: $0) }
     let successorIdentity = try await TestIdentity(fields, identityKey: successor,
       deviceKey: .generate(using: backend), using: backend)
@@ -166,7 +170,7 @@ import Testing
       succession.encoding, decodeTransfer)
 
     // Identity seeds.
-    for algorithm in [PublicKey.Algorithm.ed25519, .mlDSA65] {
+    for algorithm in [PublicKey.Algorithm.ed25519, .mlDSA65, .mlDSA87] {
       try await samples.valid("identity-seed-info", "\(algorithm)-seed-info", IdentitySeed.derivationInfo(for: algorithm)) { _ in }
     }
     let seed = try IdentitySeed(entropy: Array(repeating: 8, count: 32))

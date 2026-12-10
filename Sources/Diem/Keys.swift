@@ -43,6 +43,16 @@ public struct PublicKey: Hashable, Sendable {
     case identity = 1
     /// Signs profile content and proofs for the identities that certify it.
     case device = 2
+
+    /// The algorithm of new software keys for the purpose: ML-DSA-87 for identities, which
+    /// sign rarely and anchor everything else, and ML-DSA-65 for devices, the algorithm
+    /// platform hardware holds.
+    public var defaultAlgorithm: Algorithm {
+      switch self {
+      case .identity: .mlDSA87
+      case .device: .mlDSA65
+      }
+    }
   }
 
   /// A signature algorithm. Raw values are wire codes.
@@ -54,19 +64,24 @@ public struct PublicKey: Hashable, Sendable {
     /// also verify high-S (see ``SignaturePolicy``). Not post-quantum.
     case p256 = 2
     /// ML-DSA-65 with a 1952-byte public key, 3309-byte signatures and an empty context.
-    /// The post-quantum default.
+    /// The post-quantum default for device keys.
     case mlDSA65 = 5
     /// ECDSA P-384 over SHA-384, with a 97-byte SEC1 uncompressed key and 96-byte `r‖s`
     /// signatures, canonical low-S under every ``SignaturePolicy``. Not post-quantum; only
     /// for hardware that cannot hold ML-DSA-65 keys. It cannot be derived from a seed.
     case p384 = 7
+    /// ML-DSA-87 with a 2592-byte public key, 4627-byte signatures and an empty context.
+    /// The identity-key default. Code 8, because signing and encryption algorithms share
+    /// one sequence of codes and X-Wing holds 6.
+    case mlDSA87 = 8
 
     /// Whether the algorithm is a legacy one, Ed25519 or P-256: records signed with it keep
-    /// verifying, but new keys use ML-DSA-65 or, in hardware without it, P-384.
+    /// verifying, but new identity keys use ML-DSA-87 and new device keys ML-DSA-65 or, in
+    /// hardware without it, P-384.
     public var isLegacy: Bool {
       switch self {
       case .ed25519, .p256: true
-      case .mlDSA65, .p384: false
+      case .mlDSA65, .p384, .mlDSA87: false
       }
     }
 
@@ -76,6 +91,7 @@ public struct PublicKey: Hashable, Sendable {
       case .ed25519, .p256: 64
       case .mlDSA65: 3309
       case .p384: 96
+      case .mlDSA87: 4627
       }
     }
   }
@@ -94,6 +110,7 @@ public struct PublicKey: Hashable, Sendable {
     case .p256: (65, true)
     case .mlDSA65: (1952, false)
     case .p384: (97, true)
+    case .mlDSA87: (2592, false)
     }
     guard rawRepresentation.count == length, !uncompressed || rawRepresentation[0] == 4 else {
       throw .invalidKey
@@ -162,7 +179,7 @@ public struct PrivateKey: Sendable {
     return switch publicKey.algorithm {
     case .p256: try P256Signature.normalize(raw)
     case .p384: try P384Signature.normalize(raw)
-    case .ed25519, .mlDSA65: raw
+    case .ed25519, .mlDSA65, .mlDSA87: raw
     }
   }
 }

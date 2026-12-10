@@ -24,15 +24,27 @@ import Testing
   @Test func replacesAnML_DSAKeyWithAnML_DSAKey() async throws {
     let old = try await IdentityPrivateKey.generate(using: backend)
     let new = try await IdentityPrivateKey.generate(using: backend)
-    #expect(old.publicKey.key.algorithm == .mlDSA65)
+    #expect(old.publicKey.key.algorithm == .mlDSA87)
     let succession = try await IdentitySuccession(from: old, to: new)
-    // Two public keys and two signatures: more than the old 8,192-byte limit.
-    #expect(succession.encoding.count > 8_192)
+    // Two ML-DSA-87 keys (2,592 bytes each) and signatures (4,627 each) take 14,531 bytes,
+    // which leaves 1,853 bytes of the limit for extension fields.
+    #expect(succession.encoding.count == 14_531)
     #expect(succession.encoding.count <= IdentitySuccession.maximumBytes)
     try await succession.verify(using: backend)
     let decoded = try await IdentitySuccession(verifying: succession.encoding, using: backend)
     #expect(decoded == succession)
     #expect(decoded.encoding == succession.encoding)
+  }
+
+  /// No ML-DSA-65 identity was issued, but the algorithm stays valid: a restored one still
+  /// signs a succession to ML-DSA-87 that verifies.
+  @Test func replacesAnML_DSA65KeyWithAnML_DSA87Key() async throws {
+    let old = try await IdentityPrivateKey.restored(.mlDSA65, using: backend)
+    let new = try await IdentityPrivateKey.generate(using: backend)
+    let succession = try await IdentitySuccession(from: old, to: new)
+    #expect(succession.encoding.count == 12_573)
+    let decoded = try await IdentitySuccession(verifying: succession.encoding, using: backend)
+    #expect(decoded.predecessor.key.algorithm == .mlDSA65 && decoded.successor.key.algorithm == .mlDSA87)
   }
 
   @Test func keepsUnknownFields() async throws {
@@ -69,7 +81,7 @@ import Testing
     await #expect(throws: DiemError.invalidSignature) {
       try await IdentitySuccession(verifying: swapped, using: backend)
     }
-    // Two ML-DSA-65 successors: the predecessor's signature verifies only for its own key.
+    // Two ML-DSA-87 successors: the predecessor's signature verifies only for its own key.
     let other = try await IdentityPrivateKey.generate(using: backend)
     let replaced = try succession.statement.replacing(3, .bytes(other.publicKey.key.encoding))
     await #expect(throws: DiemError.invalidSignature) {
@@ -115,12 +127,13 @@ import Testing
     let seed = try IdentitySeed.generate(using: backend)
     let old = try await seed.identityKey(.ed25519, using: backend)
     let (succession, successor) = try await seed.succession(of: old.publicKey, using: backend)
-    let derived = try await seed.identityKey(.mlDSA65, using: backend)
+    let derived = try await seed.identityKey(.mlDSA87, using: backend)
     #expect(successor.publicKey == derived.publicKey)
     #expect(succession.predecessor == old.publicKey)
     #expect(succession.successor == successor.publicKey)
     try await succession.verify(using: backend)
-    #expect(succession.encoding.count < 5_600)
+    // An Ed25519 key and signature with an ML-DSA-87 key and signature.
+    #expect(succession.encoding.count == 7_405)
 
     let other = try await IdentitySeed.generate(using: backend).identityKey(.ed25519, using: backend)
     await #expect(throws: DiemError.identityMismatch) {

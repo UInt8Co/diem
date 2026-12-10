@@ -2,7 +2,8 @@ import Crypto
 import Diem
 import Foundation
 
-/// A ``Diem/CryptoBackend`` on Swift Crypto. ML-DSA-65 and X-Wing need OS 26 on Apple platforms.
+/// A ``Diem/CryptoBackend`` on Swift Crypto. ML-DSA-87, ML-DSA-65 and X-Wing need OS 26 on
+/// Apple platforms.
 ///
 /// P-384 is verify-and-restore only: the algorithm exists for hardware keys, so generating
 /// one throws ``Diem/DiemError/unsupportedAlgorithm``. So does generating a key of a legacy
@@ -48,6 +49,16 @@ public struct SwiftCryptoBackend: CryptoBackend {
           publicKey: PublicKey(purpose: purpose, algorithm: algorithm, rawRepresentation: Array(key.publicKey.rawRepresentation)),
           protection: .software, rawRepresentation: Array(key.seedRepresentation)
         ) { try Array(key.signature(for: $0)) }
+      case .mlDSA87:
+        guard #available(macOS 26, iOS 26, watchOS 26, tvOS 26, visionOS 26, *) else {
+          throw DiemError.unsupportedAlgorithm
+        }
+        let key = try raw.map { try MLDSA87.PrivateKey(seedRepresentation: Data($0), publicKey: nil) }
+          ?? MLDSA87.PrivateKey()
+        return try PrivateKey(
+          publicKey: PublicKey(purpose: purpose, algorithm: algorithm, rawRepresentation: Array(key.publicKey.rawRepresentation)),
+          protection: .software, rawRepresentation: Array(key.seedRepresentation)
+        ) { try Array(key.signature(for: $0)) }
       case .p384:
         // P-384 exists for hardware without ML-DSA-65: software only restores it.
         guard let raw else { throw DiemError.unsupportedAlgorithm }
@@ -83,6 +94,12 @@ public struct SwiftCryptoBackend: CryptoBackend {
           throw DiemError.unsupportedAlgorithm
         }
         return try MLDSA65.PublicKey(rawRepresentation: key.rawRepresentation)
+          .isValidSignature(signature, for: message)
+      case .mlDSA87:
+        guard #available(macOS 26, iOS 26, watchOS 26, tvOS 26, visionOS 26, *) else {
+          throw DiemError.unsupportedAlgorithm
+        }
+        return try MLDSA87.PublicKey(rawRepresentation: key.rawRepresentation)
           .isValidSignature(signature, for: message)
       case .p384:
         guard P384Signature.isCanonical(signature),

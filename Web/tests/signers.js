@@ -25,14 +25,14 @@ const normalize = (curve, raw) => {
 };
 export const normalizeP256 = raw => normalize(curves[65], raw);
 
-/** Independent Ed25519, P-256 and P-384 verification; ML-DSA-65 keys need `diem.verify`. */
+/** Independent Ed25519, P-256 and P-384 verification; ML-DSA keys need `diem.verify`. */
 export async function verify(key, message, signature) {
   const sig = new Uint8Array(signature), raw = new Uint8Array(key), curve = curves[raw.length];
   if(raw.length === 32) {
     const publicKey = await crypto.subtle.importKey('raw', raw, 'Ed25519', false, ['verify']);
     return crypto.subtle.verify('Ed25519', publicKey, sig, new Uint8Array(message));
   }
-  if(!curve) throw new Error('The independent verifier has no ML-DSA-65');
+  if(!curve) throw new Error('The independent verifier has no ML-DSA');
   if(!isLowS(curve, sig)) return false;
   const publicKey = await crypto.subtle.importKey('raw', raw, {name: 'ECDSA', namedCurve: curve.namedCurve}, false, ['verify']);
   return crypto.subtle.verify({name: 'ECDSA', hash: curve.hash}, publicKey, sig, new Uint8Array(message));
@@ -48,21 +48,21 @@ export async function sign(key, message) {
   return normalize(curve, await crypto.subtle.sign({name, hash: curve.hash}, key, data));
 }
 
-const keyLength = {1: 32, 5: 1952};
+const keyLength = {1: 32, 5: 1952, 8: 2592};
 /** The raw key of a Diem identity encoding. */
 export const rawIdentityKey = encoding => encoding.slice(-keyLength[encoding[16]]);
 
-/** CryptoBackend callbacks; `mlDSA` verifies ML-DSA-65 (the runtime's `diem.verify`). */
+/** CryptoBackend callbacks; `mlDSA` verifies ML-DSA-65 and ML-DSA-87 (the runtime's `diem.verify`). */
 export function signers(identity, device, mlDSA) {
   return {
     random: n => crypto.getRandomValues(new Uint8Array(n)),
     publicKey: role => role === 'identity' ? (identity ? rawIdentityKey(identity.publicKey) : new Uint8Array()) : device.publicKey,
     sign: (role, bytes) => sign(role === 'identity' ? identity.signer : device.privateKey, bytes),
-    verify: (key, message, signature) => key.length === 1952 ? mlDSA(key, message, signature) : verify(key, message, signature)
+    verify: (key, message, signature) => key.length === 1952 || key.length === 2592 ? mlDSA(key, message, signature) : verify(key, message, signature)
   };
 }
 
-/** A seed-derived (ML-DSA-65) identity with one generated (ML-DSA-65 or P-384) device. */
+/** A seed-derived (ML-DSA-87) identity with one generated (ML-DSA-65 or P-384) device. */
 export async function owner(diem) {
   const seed = diem.seeds.generate().entropy;
   const identity = await diem.seeds.identity(seed);

@@ -60,13 +60,13 @@ export async function exerciseSeeds({diem, check, rejects, base, absent, engine,
   }
   const generated = diem.seeds.generate();
   check(equal(diem.seeds.restore(generated.words.join(' ')), generated.entropy), 'Generated recovery words round trip');
-  // New identities are ML-DSA-65; the expected key restores a legacy Ed25519 identity.
+  // New identities are ML-DSA-87; the expected key restores a legacy Ed25519 identity.
   const vectors = await (await fetch('/vectors/identity-seed.json')).json();
   const message = new Uint8Array([1, 2, 3]);
   for(const vector of vectors.vectors) {
     const derived = await diem.seeds.identity(fromHex(vector.entropy));
-    check(hex(derived.publicKey) === vector.identityKey['5'], 'Native ML-DSA-65 identity-seed derivation vector');
-    check(await diem.verify(rawIdentityKey(derived.publicKey), message, await sign(derived.signer, message)), 'Seed ML-DSA-65 identity signs');
+    check(hex(derived.publicKey) === vector.identityKey['8'], 'Native ML-DSA-87 identity-seed derivation vector');
+    check(await diem.verify(rawIdentityKey(derived.publicKey), message, await sign(derived.signer, message)), 'Seed ML-DSA-87 identity signs');
     const legacy = await diem.seeds.identity(fromHex(vector.entropy), fromHex(vector.identityKey['1']));
     check(hex(legacy.publicKey) === vector.identityKey['1'] && legacy.signer.extractable === false &&
       legacy.signer.algorithm.name === 'Ed25519', 'Legacy Ed25519 identity restores from its key');
@@ -74,9 +74,9 @@ export async function exerciseSeeds({diem, check, rejects, base, absent, engine,
     derived.signer.destroy?.();
   }
   const identity = await diem.seeds.identity(entropy);
-  check(decode(identity.publicKey)[2] === 1 && decode(identity.publicKey)[3] === 5, 'Identity is purpose-qualified ML-DSA-65');
-  // A WebCrypto ML-DSA-65 key where the browser imports one, else a software signer.
-  check(identity.signer instanceof CryptoKey ? identity.signer.extractable === false && identity.signer.algorithm.name === 'ML-DSA-65' :
+  check(decode(identity.publicKey)[2] === 1 && decode(identity.publicKey)[3] === 8, 'Identity is purpose-qualified ML-DSA-87');
+  // A WebCrypto ML-DSA-87 key where the browser imports one, else a software signer.
+  check(identity.signer instanceof CryptoKey ? identity.signer.extractable === false && identity.signer.algorithm.name === 'ML-DSA-87' :
     typeof identity.signer.sign === 'function' && typeof identity.signer.destroy === 'function', 'Derived signer is opaque');
   check(hex(new Uint8Array(await crypto.subtle.digest('SHA-256', identity.publicKey))) === identity.id, 'Identity ID hashes encoded key');
   check((await diem.seeds.identity(entropy, identity.publicKey)).id === identity.id, 'Identity comparison succeeds');

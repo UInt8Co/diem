@@ -39,7 +39,7 @@ export async function exerciseProfiles({diem, check, rejects, alice, base}) {
   check(await diem.verify(fromHex(mlDSA.deviceKey).slice(-1952), fromHex(mlDSA.contentMessage), fromHex(mlDSA.contentSignature)) &&
     !await diem.verify(fromHex(mlDSA.deviceKey).slice(-1952), fromHex(mlDSA.contentMessage), tampered), 'ML-DSA-65 vector signature verifies exactly');
 
-  // A P-384 device under an ML-DSA-65 identity, signing low-S in every browser.
+  // A P-384 device under an ML-DSA-87 identity, signing low-S in every browser.
   const pair = await crypto.subtle.generateKey({name: 'ECDSA', namedCurve: 'P-384'}, false, ['sign']);
   const p384 = {privateKey: pair.privateKey, publicKey: new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey))};
   const p384Profile = await signProfile({identity: alice.identity, devices: [p384], domains: ['p384.example'], notBefore: base.now});

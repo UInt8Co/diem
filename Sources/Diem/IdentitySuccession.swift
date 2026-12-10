@@ -21,7 +21,8 @@ public struct IdentitySuccession: Hashable, Sendable {
   public static let cborKeyPredecessor: UInt64 = 2
   public static let cborKeySuccessor: UInt64 = 3
 
-  /// The largest encoding a succession may have.
+  /// The largest encoding a succession may have. Two ML-DSA-87 keys and signatures take
+  /// 14,531 bytes, the largest succession of current algorithms.
   public static let maximumBytes = 16_384
 
   static let tag = CBOR.text("Diem/identity-succession")

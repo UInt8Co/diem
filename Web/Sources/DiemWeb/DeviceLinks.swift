@@ -31,7 +31,7 @@ public enum WebDeviceLink {
       algorithm: backend.signingAlgorithm(role: "device"), rawRepresentation: bytes(crypto.publicKey!("device"))))
     let recipient = try await DeviceLinkRequest.makeRecipientKey(using: backend)
     let request = try DeviceLinkRequest(device: device, recipient: recipient.publicKey,
-      label: label, verifies: [.ed25519, .p256, .mlDSA65, .p384])
+      label: label, verifies: [.ed25519, .p256, .mlDSA65, .p384, .mlDSA87])
     let code = try DeviceLinkCode(request: request, using: backend)
     let session = Digest(hashing: backend.randomBytes(count: 32)).description
     sessions[session] = Session(request: request, code: code, recipient: recipient, backend: backend)

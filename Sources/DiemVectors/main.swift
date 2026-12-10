@@ -81,7 +81,8 @@ let backend = FixedTime(now: 1_800_000_000)
 let arguments = CommandLine.arguments
 
 if arguments.contains("--identity-seed") {
-  // Adds X-Wing-sealed entries to Tests/Vectors/identity-seed.json. The committed
+  // Adds what Tests/Vectors/identity-seed.json lacks for each derivable algorithm: the HKDF
+  // info, the derived seed and the identity key, and an X-Wing-sealed entry. The committed
   // P-256-sealed entries stay as they are: a P-256 recipient can no longer be sealed to, so
   // they are open-only cases. Entries already present are kept, so the file does not churn.
   let path = "Tests/Vectors/identity-seed.json"
@@ -89,12 +90,28 @@ if arguments.contains("--identity-seed") {
     as! [String: Any]
   var result: [[String: Any]] = []
   for (index, var vector) in (fixture["vectors"] as! [[String: Any]]).enumerated() {
-    if vector["xwingSealed"] == nil {
-      let seed = try IdentitySeed(entropy: bytes(vector["entropy"] as! String))
-      var entries: [[String: String]] = []
-      for algorithm: PublicKey.Algorithm in [.ed25519, .mlDSA65] {
-        let key = try await seed.identityKey(algorithm, using: backend)
-        let recipientSeed = secret(UInt8(100 + index * 2 + Int(algorithm.rawValue % 2)))
+    let seed = try IdentitySeed(entropy: bytes(vector["entropy"] as! String))
+    var contexts = vector["context"] as? [String: String] ?? [:]
+    var seeds = vector["seed"] as? [String: String] ?? [:]
+    var identityKeys = vector["identityKey"] as? [String: String] ?? [:]
+    var entries = vector["xwingSealed"] as? [[String: String]] ?? []
+    for algorithm: PublicKey.Algorithm in [.ed25519, .mlDSA65, .mlDSA87] {
+      let code = String(algorithm.rawValue)
+      let key = try await seed.identityKey(algorithm, using: backend)
+      if contexts[code] == nil {
+        // Written out here rather than taken from IdentitySeed, so the file restates the
+        // CDDL's identity-seed-info independently.
+        contexts[code] = CBOR.record([0: .text("Diem/identity-seed"), 1: .unsigned(1),
+          2: .unsigned(PublicKey.Purpose.identity.rawValue), 3: .unsigned(algorithm.rawValue)]).encoded.hex
+        // A software identity key's secret is the derived seed itself.
+        seeds[code] = key.rawRepresentation!.hex
+        identityKeys[code] = key.publicKey.key.encoding.hex
+      }
+      if !entries.contains(where: { $0["algorithm"] == code }) {
+        // Recipient labels: 100 + 2 * index + 1 for the Ed25519 and ML-DSA-65 entries, as
+        // committed; 120 + index for ML-DSA-87.
+        let label = algorithm == .mlDSA87 ? 120 + index : 100 + index * 2 + Int(algorithm.rawValue % 2)
+        let recipientSeed = secret(UInt8(label))
         let recipient = try await backend.makeEncryptionKey(.xWing, restoring: recipientSeed)
         let box = try await seed.sealed(to: recipient.publicKey, identity: key.publicKey, using: backend)
         entries.append([
@@ -107,17 +124,20 @@ if arguments.contains("--identity-seed") {
           "recipientSeed": recipientSeed.hex,
         ])
       }
-      vector["xwingSealed"] = entries
     }
+    vector["context"] = contexts
+    vector["seed"] = seeds
+    vector["identityKey"] = identityKeys
+    vector["xwingSealed"] = entries
     result.append(vector)
   }
   fixture["vectors"] = result
   try write(fixture, to: path, escapingSlashes: true)
 } else if arguments.contains("--p384") {
-  // An ML-DSA-65 identity certifying a P-384 device, the hardware fallback. The twin has the
+  // An ML-DSA-87 identity certifying a P-384 device, the hardware fallback. The twin has the
   // same records with high-S signatures from the device, which every policy refuses.
   let application = try ApplicationID("org.example.vectors")
-  let identity384 = try await identityKey(.mlDSA65, 1)
+  let identity384 = try await identityKey(.mlDSA87, 1)
   let deviceKey = try await DevicePrivateKey(
     backend.makePrivateKey(.p384, for: .device, restoring: secret(2, count: 48)))
   let identity = try await BasicIdentity<ProfileRecord>(
@@ -139,7 +159,7 @@ if arguments.contains("--identity-seed") {
     ProfileRecord.cborKeyContent: .bytes(contentTwin.encoding),
   ]).encoded
   let vector: [String: Any] = [
-    "identityAlgorithm": PublicKey.Algorithm.mlDSA65.rawValue,
+    "identityAlgorithm": PublicKey.Algorithm.mlDSA87.rawValue,
     "deviceAlgorithm": PublicKey.Algorithm.p384.rawValue,
     "deviceSecret": secret(2, count: 48).hex,
     "identityKey": profile.identityKey.key.encoding.hex,
@@ -173,7 +193,7 @@ if arguments.contains("--identity-seed") {
     ["protocol": "Diem/v5", "now": backend.now, "application": application.name, "vectors": [vector]],
     to: "Tests/Vectors/p384.json")
 } else if arguments.contains("--succession") {
-  // Successions to an ML-DSA-65 identity from every predecessor algorithm, one derived from
+  // Successions to an ML-DSA-87 identity from every predecessor algorithm, one derived from
   // an identity seed, and altered records every verifier refuses.
   func entry(_ name: String, _ predecessor: IdentityPrivateKey, _ successor: IdentityPrivateKey,
     secrets: [String: String]) async throws -> (IdentitySuccession, [String: Any])
@@ -191,24 +211,26 @@ if arguments.contains("--identity-seed") {
     ])
   }
   var vectors: [[String: Any]] = []
-  let successor = try await identityKey(.mlDSA65, 10)
+  let successor = try await identityKey(.mlDSA87, 10)
   var first: IdentitySuccession?
-  for (label, algorithm) in [(11, PublicKey.Algorithm.ed25519), (12, .p256), (13, .p384), (14, .mlDSA65)] {
+  for (label, algorithm) in [
+    (11, PublicKey.Algorithm.ed25519), (12, .p256), (13, .p384), (14, .mlDSA65), (15, .mlDSA87),
+  ] {
     let predecessor = try await identityKey(algorithm, UInt8(label))
     let (succession, vector) = try await entry(
-      "\(algorithm)-to-mlDSA65", predecessor, successor,
+      "\(algorithm)-to-mlDSA87", predecessor, successor,
       secrets: ["predecessor": secret(UInt8(label), count: algorithm == .p384 ? 48 : 32).hex,
         "successor": secret(10).hex])
     first = first ?? succession
     vectors.append(vector)
   }
-  // The recovery-words case: the seed's legacy identity moves to its ML-DSA-65 identity.
+  // The recovery-words case: the seed's legacy identity moves to its ML-DSA-87 identity.
   let seed = try IdentitySeed(entropy: secret(20))
   let legacy = try await seed.identityKey(.ed25519, using: backend)
   let (seedSuccession, derived) = try await seed.succession(of: legacy.publicKey, using: backend)
   try await seedSuccession.verify(using: backend)
   vectors.append([
-    "name": "seed-ed25519-to-mlDSA65", "entropy": secret(20).hex,
+    "name": "seed-ed25519-to-mlDSA87", "entropy": secret(20).hex,
     "predecessorKey": legacy.publicKey.key.encoding.hex,
     "successorKey": derived.publicKey.key.encoding.hex,
     "statement": seedSuccession.statement.hex,
@@ -242,9 +264,9 @@ if arguments.contains("--identity-seed") {
   }
   var flipped = valid.predecessorSignature; flipped[0] ^= 1
   var flippedSuccessor = valid.successorSignature; flippedSuccessor[0] ^= 1
-  let other = try await rootKey(.mlDSA65, 30)
+  let other = try await rootKey(.mlDSA87, 30)
   let legacySuccessor = try await rootKey(.ed25519, 31)
-  let newSuccessor = try await rootKey(.mlDSA65, 10)
+  let newSuccessor = try await rootKey(.mlDSA87, 10)
   let padding = [UInt8](repeating: 0, count: IdentitySuccession.maximumBytes)
   let invalid: [(String, [UInt8])] = [
     ("predecessor-signature-altered", record(valid.statement, flipped, valid.successorSignature)),

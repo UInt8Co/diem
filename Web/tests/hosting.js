@@ -340,7 +340,7 @@ const fromHex = text => new Uint8Array(text.match(/../g).map(pair => parseInt(pa
 export async function exerciseTransfer({diem, check, rejects, base}) {
   const hosting = diem.hosting, host = fakeHost(diem), transport = host.transport;
   const fixture = await (await fetch('/vectors/identity-succession.json')).json();
-  const vector = fixture.vectors.find(entry => entry.name === 'seed-ed25519-to-mlDSA65');
+  const vector = fixture.vectors.find(entry => entry.name === 'seed-ed25519-to-mlDSA87');
   const entropy = fromHex(vector.entropy);
   const legacy = await diem.seeds.identity(entropy, fromHex(vector.predecessorKey));
   const {record, successor} = await diem.seeds.succession(entropy, fromHex(vector.predecessorKey));

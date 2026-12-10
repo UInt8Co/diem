@@ -91,11 +91,12 @@ public struct IdentitySeed: Sendable {
   /// The words separated by single spaces.
   public var phrase: String { words.joined(separator: " ") }
 
-  /// The identity key seed for `algorithm`. Ed25519 and ML-DSA-65 take the 32 derived bytes;
-  /// P-256 and P-384 throw ``DiemError/unsupportedAlgorithm``.
+  /// The identity key seed for `algorithm`. Ed25519, ML-DSA-87 and ML-DSA-65 take the 32
+  /// derived bytes (for ML-DSA, the FIPS 204 key-generation seed); P-256 and P-384 throw
+  /// ``DiemError/unsupportedAlgorithm``.
   func seed(for algorithm: PublicKey.Algorithm) throws(DiemError) -> [UInt8] {
     switch algorithm {
-    case .ed25519, .mlDSA65: break
+    case .ed25519, .mlDSA65, .mlDSA87: break
     case .p256, .p384: throw .unsupportedAlgorithm
     }
     // HKDF-SHA256 (RFC 5869) with an empty salt, for one 32-byte block.
@@ -134,17 +135,17 @@ public struct IdentitySeed: Sendable {
     return key
   }
 
-  /// The succession from `predecessor` to this seed's ML-DSA-65 identity, and that key.
+  /// The succession from `predecessor` to this seed's ML-DSA-87 identity, and that key.
   ///
   /// `predecessor` must be the seed's identity of its algorithm
   /// (``identityKey(matching:using:)``): another identity throws
-  /// ``DiemError/identityMismatch``, as does the seed's own ML-DSA-65 identity, which cannot
+  /// ``DiemError/identityMismatch``, as does the seed's own ML-DSA-87 identity, which cannot
   /// succeed itself.
   public func succession(of predecessor: IdentityPublicKey, using backend: some CryptoBackend)
     async throws -> (succession: IdentitySuccession, successor: IdentityPrivateKey)
   {
     let old = try await identityKey(matching: predecessor, using: backend)
-    let new = try await identityKey(.mlDSA65, using: backend)
+    let new = try await identityKey(PublicKey.Purpose.identity.defaultAlgorithm, using: backend)
     return (try await IdentitySuccession(from: old, to: new), new)
   }
 

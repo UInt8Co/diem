@@ -69,7 +69,8 @@ for(const name of ['diem.js', 'device-link-worker.js', 'diem.wasm', 'diem.d.ts',
 // signing and the one verification path, from @noble/post-quantum). Identity succession
 // (seeds.succession, verifyIdentitySuccession and its BridgeJS glue) and legacyCutoff take
 // diem.js from 140,739 to 143,566 bytes; hosting.transfer and the policy's `succession` take it to
-// 144,481. The worker derives public identity keys when
+// 144,481, and ML-DSA-87 identities (the ml_dsa87 parameters over the shared ML-DSA code) to
+// 144,849, and the worker to 152,870. The worker derives public identity keys when
 // checking transferred seeds and covers device-link v2's X-Wing (ML-KEM-768 + X25519);
 // dropping the P-256 HPKE suite, now that links are X-Wing only, takes it from 163,780 to
 // 152,026 bytes, with a single @noble/curves and @noble/hashes (see pnpm-workspace.yaml).

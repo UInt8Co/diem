@@ -27,11 +27,12 @@ public struct IdentityPrivateKey: Sendable {
     self.key = key
   }
 
-  /// A new software identity key, ML-DSA-65 by default. A legacy algorithm throws
+  /// A new software identity key, ML-DSA-87 by default. A legacy algorithm throws
   /// ``DiemError/unsupportedAlgorithm``: legacy identity keys are only restored, from their
   /// secret or an ``IdentitySeed``.
   public static func generate(
-    _ algorithm: PublicKey.Algorithm = .mlDSA65, using backend: some CryptoBackend
+    _ algorithm: PublicKey.Algorithm = PublicKey.Purpose.identity.defaultAlgorithm,
+    using backend: some CryptoBackend
   ) async throws -> Self {
     try Self(await backend.makePrivateKey(algorithm, for: .identity))
   }
@@ -77,7 +78,8 @@ public struct DevicePrivateKey: Sendable {
   /// A new software device key, ML-DSA-65 by default. A legacy algorithm throws
   /// ``DiemError/unsupportedAlgorithm``.
   public static func generate(
-    _ algorithm: PublicKey.Algorithm = .mlDSA65, using backend: some CryptoBackend
+    _ algorithm: PublicKey.Algorithm = PublicKey.Purpose.device.defaultAlgorithm,
+    using backend: some CryptoBackend
   ) async throws -> Self {
     try Self(await backend.makePrivateKey(algorithm, for: .device))
   }

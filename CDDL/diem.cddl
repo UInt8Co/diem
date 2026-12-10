@@ -118,17 +118,20 @@ signing-key-material = (
   ; 64-byte r‖s signatures, signed canonical low-S (1 <= s <= floor(n / 2)); see
   ; `signed-message` for the records that also verify high-S. Not post-quantum.
   3: 2, 4: bstr .size 65 //
-  ; ML-DSA-65 with an empty context; the post-quantum default.
+  ; ML-DSA-65 with an empty context; the post-quantum default for device keys.
   3: 5, 4: bstr .size 1952 //
   ; ECDSA P-384 over SHA-384: a SEC1 uncompressed point whose first byte is 0x04;
   ; 96-byte r‖s signatures, canonical low-S in every record. Only for hardware without
   ; ML-DSA-65. Not post-quantum.
-  3: 7, 4: bstr .size 97
+  3: 7, 4: bstr .size 97 //
+  ; ML-DSA-87 with an empty context; the post-quantum default for identity keys.
+  3: 8, 4: bstr .size 2592
 )
 
-; The signature algorithms by code, as in `verifies` lists. Ed25519 and P-256 are legacy:
-; records signed with them verify, and new keys use ML-DSA-65 or P-384.
-signing-algorithm = 1 / 2 / 5 / 7   ; Ed25519, P-256, ML-DSA-65, P-384
+; The signature algorithms by code, as in `verifies` lists. Signing and encryption codes
+; share one sequence (X-Wing is 6). Ed25519 and P-256 are legacy: records signed with them
+; verify, and new keys use ML-DSA-87 (identities) or ML-DSA-65 or P-384 (devices).
+signing-algorithm = 1 / 2 / 5 / 7 / 8   ; Ed25519, P-256, ML-DSA-65, P-384, ML-DSA-87
 
 ; A public key that others encrypt to with RFC 9180 base-mode HPKE.
 encryption-public-key = encryption-public-key-of<encryption-key-material>
@@ -177,8 +180,8 @@ signed-message = signed-message-of<any>
 
 signed-message-of<message> = {
   0: bstr .cbor message,
-  ; 64 bytes for Ed25519 and P-256, 3,309 for ML-DSA-65, 96 for P-384; checked on
-  ; verification.
+  ; 64 bytes for Ed25519 and P-256, 3,309 for ML-DSA-65, 96 for P-384, 4,627 for
+  ; ML-DSA-87; checked on verification.
   1: bstr,
   diem-extensions<1>,
   application-fields,
@@ -212,7 +215,8 @@ device-certificate-message = {
 ; ---------------------------------------------------------------------------------------
 
 ; A statement, signed by both identity keys, that `successor` replaces `predecessor`.
-; At most 16,384 bytes. Verified with the fresh policy: both signatures are low-S.
+; At most 16,384 bytes, which two ML-DSA-87 keys (14,531 bytes) fit. Verified with the
+; fresh policy: both signatures are low-S.
 ; Verification also requires two different keys and a successor whose algorithm is not
 ; legacy (not Ed25519 or P-256). The record proves only that both keys signed; the
 ; application decides who may accept it.
@@ -320,7 +324,8 @@ identity-seed-info = {
   0: "Diem/identity-seed",
   1: 1,
   2: key-purpose-identity,
-  3: 1 / 5,                        ; Ed25519 or ML-DSA-65; P-256 and P-384 cannot be derived
+  3: 1 / 5 / 8,                    ; Ed25519, ML-DSA-65 or ML-DSA-87 (new identities);
+                                   ; P-256 and P-384 cannot be derived
 }
 
 ; A seed's entropy sealed to one encryption key with HPKE.

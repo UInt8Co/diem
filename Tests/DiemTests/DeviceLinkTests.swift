@@ -386,17 +386,17 @@ import Testing
 
   @Test func anMLDSADeviceRequestFitsTheBound() async throws {
     let label = String(repeating: "a", count: 64)
-    let (request, _) = try await request(label: label, verifies: [.mlDSA65, .p384, .ed25519, .p256],
+    let (request, _) = try await request(label: label, verifies: [.mlDSA65, .p384, .mlDSA87, .ed25519, .p256],
       device: .generate(using: backend))
     #expect(request.encoding.count < DeviceLinkRequest.maximumBytes)
     #expect(try DeviceLinkRequest(encoding: request.encoding) == request)
   }
 
   @Test func aTwelveDeviceMLDSAGrantWithASeedSealsAndOpens() async throws {
-    let (request, recipient) = try await request(verifies: [.mlDSA65], device: .generate(using: backend))
+    let (request, recipient) = try await request(verifies: [.mlDSA65, .mlDSA87], device: .generate(using: backend))
     let code = try code(request)
     var owner = try await TestIdentity(ProfileFields(domains: [domain], applications: [.test: .bytes([1])]),
-      identityKey: seed.identityKey(.mlDSA65, using: backend), deviceKey: .generate(using: backend),
+      identityKey: seed.identityKey(.mlDSA87, using: backend), deviceKey: .generate(using: backend),
       using: backend)
     for _ in 0..<10 { try await owner.add(DevicePrivateKey.generate(using: backend).publicKey) }
     try await owner.add(request.device)

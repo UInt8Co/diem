@@ -8,7 +8,7 @@ import JavaScriptEventLoop
 /// key bytes, whose length names the algorithm, see ``signingAlgorithm(keyLength:)``),
 /// `sign(role, message)` and `verify(key, message, signature)`. Restoring an identity from
 /// its seed uses `restorePublicKey(raw, algorithm)` and `signRestored(raw, message,
-/// algorithm)` with Diem's algorithm code (Ed25519 or ML-DSA-65); X-Wing HPKE uses
+/// algorithm)` with Diem's algorithm code (Ed25519, ML-DSA-65 or ML-DSA-87); X-Wing HPKE uses
 /// `encryptionPublicKey()`, `seal(recipient, plaintext, context)` and `open(encapsulatedKey,
 /// ciphertext, context)`. An operation needs only the callbacks it reaches. Diem owns every
 /// certificate, profile and wire rule.
@@ -34,11 +34,11 @@ public struct BrowserBackend: CryptoBackend, @unchecked Sendable {
   }
 
   /// The key in JavaScript for `purpose`, which must be of `algorithm`; or, with
-  /// `rawRepresentation`, an Ed25519 or ML-DSA-65 identity restored from its seed.
+  /// `rawRepresentation`, an Ed25519, ML-DSA-65 or ML-DSA-87 identity restored from its seed.
   public func makePrivateKey(_ algorithm: PublicKey.Algorithm, for purpose: PublicKey.Purpose,
     restoring rawRepresentation: [UInt8]?) async throws -> PrivateKey {
     if let rawRepresentation {
-      guard algorithm == .ed25519 || algorithm == .mlDSA65, purpose == .identity else {
+      guard [.ed25519, .mlDSA65, .mlDSA87].contains(algorithm), purpose == .identity else {
         throw DiemError.unsupportedAlgorithm
       }
       let code = Int(algorithm.rawValue)
@@ -57,7 +57,7 @@ public struct BrowserBackend: CryptoBackend, @unchecked Sendable {
       switch algorithm {
       case .p256: return try P256Signature.normalize(signature)
       case .p384: return try P384Signature.normalize(signature)
-      case .ed25519, .mlDSA65: return signature
+      case .ed25519, .mlDSA65, .mlDSA87: return signature
       }
     }
   }
@@ -68,7 +68,7 @@ public struct BrowserBackend: CryptoBackend, @unchecked Sendable {
     switch key.algorithm {
     case .p256: guard P256Signature.isCanonical(signature) else { return false }
     case .p384: guard P384Signature.isCanonical(signature) else { return false }
-    case .ed25519, .mlDSA65: break
+    case .ed25519, .mlDSA65, .mlDSA87: break
     }
     return try await JSPromise(crypto.verify!(
       key.rawRepresentation, message, signature).object!)!.value.boolean!
@@ -96,13 +96,14 @@ public struct BrowserBackend: CryptoBackend, @unchecked Sendable {
 }
 
 /// The signing algorithm of a raw public key of `keyLength` bytes: 32 Ed25519, 65 P-256,
-/// 97 P-384 or 1952 ML-DSA-65.
+/// 97 P-384, 1952 ML-DSA-65 or 2592 ML-DSA-87.
 public func signingAlgorithm(keyLength: Int) -> PublicKey.Algorithm? {
   switch keyLength {
   case 32: .ed25519
   case 65: .p256
   case 97: .p384
   case 1952: .mlDSA65
+  case 2592: .mlDSA87
   default: nil
   }
 }

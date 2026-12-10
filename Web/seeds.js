@@ -1,10 +1,10 @@
-// BIP 39 recovery words and Diem identity-seed derivation (ML-DSA-65 for new identities,
-// Ed25519 to restore legacy ones), checked against Diem's Tests/Vectors/identity-seed.json,
-// and the succession from a seed's legacy identity to its ML-DSA-65 identity, checked
-// against Tests/Vectors/identity-succession.json.
+// BIP 39 recovery words and Diem identity-seed derivation (ML-DSA-87 for new identities,
+// Ed25519 and ML-DSA-65 to restore existing ones), checked against Diem's
+// Tests/Vectors/identity-seed.json, and the succession from a seed's legacy identity to its
+// ML-DSA-87 identity, checked against Tests/Vectors/identity-succession.json.
 import {sha256} from '@noble/hashes/sha2.js';
 import {bytes as bridgeBytes} from './bytes.js';
-import {ED25519, ML_DSA_65, identityPublicKey, importIdentity, importMLDSAIdentity, sign, verify} from './crypto-support.js';
+import {ED25519, ML_DSA_65, ML_DSA_87, identityPublicKey, importIdentitySigner, sign, verify} from './crypto-support.js';
 import {seedWords} from './seed-words.js';
 
 // Canonical CBOR {0:"Diem/identity-seed", 1:1, 2:1, 3:algorithm}: the HKDF info.
@@ -14,8 +14,10 @@ const context = algorithm => new Uint8Array([
 ]);
 /** The HKDF info of Ed25519 identities. */
 export const identityContext = context(ED25519);
-/** The HKDF info of ML-DSA-65 identities. */
-export const mlDSAIdentityContext = context(ML_DSA_65);
+/** The HKDF info of ML-DSA-65 identities; `mlDSAIdentityContext` is its earlier name. */
+export const mlDSA65IdentityContext = context(ML_DSA_65), mlDSAIdentityContext = mlDSA65IdentityContext;
+/** The HKDF info of ML-DSA-87 identities, the algorithm of new ones. */
+export const mlDSA87IdentityContext = context(ML_DSA_87);
 // Canonical CBOR {0:"Diem/key", 1:3, 2:1 (identity), 3:algorithm, 4:raw}, up to the raw bytes.
 const keyPrefix = (algorithm, length) => new Uint8Array([
   0xa5, 0, 0x68, 0x44, 0x69, 0x65, 0x6d, 0x2f, 0x6b, 0x65, 0x79, 1, 3, 2, 1, 3, algorithm, 4,
@@ -116,9 +118,9 @@ export function seeds(exports) {
     words,
     async identity(entropy, expected) {
       requireEntropy(entropy);
-      // An expected key names its algorithm (byte 16 of the encoding); new identities are ML-DSA-65.
-      const algorithm = expected == null ? ML_DSA_65 : expected[16];
-      if(algorithm !== ED25519 && algorithm !== ML_DSA_65) throw new Error('identityMismatch');
+      // An expected key names its algorithm (byte 16 of the encoding); new identities are ML-DSA-87.
+      const algorithm = expected == null ? ML_DSA_87 : expected[16];
+      if(algorithm !== ED25519 && algorithm !== ML_DSA_65 && algorithm !== ML_DSA_87) throw new Error('identityMismatch');
       const input = new Uint8Array(entropy);
       let baseKey, secret;
       try {
@@ -134,13 +136,13 @@ export function seeds(exports) {
           throw new Error('identityMismatch');
         }
         const id = Array.from(sha256(publicKey), byte => byte.toString(16).padStart(2, '0')).join('');
-        const signer = algorithm === ED25519 ? await importIdentity(secret) : await importMLDSAIdentity(secret);
+        const signer = await importIdentitySigner(secret, algorithm);
         return {publicKey, id, signer};
       } finally { input.fill(0); secret?.fill(0); baseKey = undefined; }
     },
     /**
      * The succession from the seed's `predecessorKey` (a Diem identity encoding, usually its
-     * legacy Ed25519 identity) to the seed's ML-DSA-65 identity, signed by both and verified
+     * legacy Ed25519 identity) to the seed's ML-DSA-87 identity, signed by both and verified
      * by Diem. Returns the record's encoding and the successor identity.
      */
     async succession(entropy, predecessorKey) {

@@ -33,7 +33,7 @@ import Testing
     let fixture = try Self.load("p384.json", as: Fixture.self)
     #expect(!fixture.vectors.isEmpty)
     for vector in fixture.vectors {
-      #expect(vector.identityAlgorithm == PublicKey.Algorithm.mlDSA65.rawValue)
+      #expect(vector.identityAlgorithm == PublicKey.Algorithm.mlDSA87.rawValue)
       #expect(vector.deviceAlgorithm == PublicKey.Algorithm.p384.rawValue)
       let profile = try ProfileRecord(encoding: Self.bytes(vector.profile))
       #expect(profile.id.bytes == Self.bytes(vector.identityID))
@@ -74,7 +74,8 @@ import Testing
     }
     let fixture = try Self.load("identity-succession.json", as: Fixture.self)
     #expect(fixture.maximumBytes == IdentitySuccession.maximumBytes)
-    #expect(fixture.vectors.contains { $0.name == "mlDSA65-to-mlDSA65" })
+    #expect(fixture.vectors.contains { $0.name == "mlDSA87-to-mlDSA87" })
+    #expect(fixture.vectors.contains { $0.name == "mlDSA65-to-mlDSA87" })
     for vector in fixture.vectors {
       let record = Self.bytes(vector.record)
       let succession = try await IdentitySuccession(verifying: record, using: backend)
@@ -99,7 +100,7 @@ import Testing
     }
   }
 
-  /// Diem Web's `seeds.succession`, made in a browser (Ed25519 by WebCrypto, ML-DSA-65 hedged
+  /// Diem Web's `seeds.succession`, made in a browser (Ed25519 by WebCrypto, ML-DSA-87 hedged
   /// by @noble/post-quantum), verifies natively and states what the seed's native succession
   /// states; with a deterministic Ed25519 the signatures match too.
   @Test func webIdentitySuccessionVerifies() async throws {

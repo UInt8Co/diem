@@ -313,8 +313,8 @@ public struct ProfileRecord: DomainNamedProfile {
   /// The wire timestamp bound; a profile must also fit its signing certificate.
   public static let maximumLifetime = UInt64(Int64.max)
   /// The most devices one profile may list. The encoding must also fit
-  /// ``CBOR/maximumBytes``, which about 47 ML-DSA-65 devices fill; signing a larger profile
-  /// throws ``DiemError/invalidEncoding``.
+  /// ``CBOR/maximumBytes``, which 38 ML-DSA-65 devices of an ML-DSA-87 identity fill;
+  /// signing a larger profile throws ``DiemError/invalidEncoding``.
   public static let maximumDevices = 128
 
   public let identityKey: IdentityPublicKey
